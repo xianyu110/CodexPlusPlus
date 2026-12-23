@@ -38,6 +38,7 @@ Windows 安装包会创建桌面和开始菜单快捷方式。macOS DMG 会安�
 国内用户可通过直连入口访问：
 
 - [国内官网入口（直连）](https://momoai.asia/login)
+- [TryAllAPI 模型 API](https://tryallapi.com)（一个 Key 调用 GPT-6.3 Astra / Claude Opus 5.6 / Gemini 等 278 个模型，OpenAI 兼容；[278 个模型实测汇总](https://xianyu110.github.io/tryallapi-hub/)）
 
 ## 主要功能
 
