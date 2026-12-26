@@ -8,6 +8,7 @@
 
     const style = document.createElement("style");
     style.id = STYLE_ID;
+    style.setAttribute("data-codex-plus-ext", "floating-panel");
     style.dataset.codexStepwiseStyleVersion = SCRIPT_VERSION;
     style.textContent = `
       [${ROOT_ATTR}="true"] {
@@ -807,6 +808,17 @@
 
       .csw-head-left {
         justify-content: flex-start;
+      }
+
+      .csw-ext-glyph {
+        font-size: 14px;
+        line-height: 1;
+      }
+
+      .csw-ext-view {
+        padding: 10px 12px;
+        min-height: 48px;
+        overflow: auto;
       }
 
       .csw-head-right {

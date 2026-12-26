@@ -9,9 +9,20 @@ export type RelayModelRouteProfile = {
   name: string;
   baseUrl: string;
   apiKey: string;
-  protocol: "responses" | "chatCompletions";
+  protocol: "responses" | "chatCompletions" | "anthropicMessages" | "gemini";
   relayMode: "official" | "mixedApi" | "pureApi" | "aggregate";
   officialMixApiKey: boolean;
+  noAuth?: boolean;
+  webSearchHistoryCompat?: boolean;
+  localCompactionPromptAtEnd?: boolean;
+  strictResponsesReasoning?: boolean;
+  stripImageGenerationTool?: boolean;
+  stripResponsesImageDetail?: boolean;
+  stripResponsesOutputEncryptedContent?: boolean;
+  imageCompress?: import("./compat-toggle-options").ImageCompression;
+  zstdRequestCompression?: boolean;
+  pureApiImageGeneration?: boolean;
+  modelMetadata?: string;
   modelRoutes?: RelayModelRoute[];
 };
 
@@ -23,6 +34,22 @@ export type RelayModelRouteSettings = {
 };
 
 export const PROTOCOL_PROXY_BASE_URL = "http://127.0.0.1:57321/v1";
+export const NO_AUTH_PROXY_BEARER_TOKEN = "codex-plus-no-auth";
+
+// 独立代理保存在后端 sidecar；前端只缓存是否启用，不把地址/凭据写入供应商快照。
+const independentProxyProfiles = new Set<string>();
+
+export function setIndependentProxyConfigured(profileId: string, configured: boolean): void {
+  if (configured) independentProxyProfiles.add(profileId);
+  else independentProxyProfiles.delete(profileId);
+}
+
+export function independentProxyEnabled(
+  profile: Pick<RelayModelRouteProfile, "relayMode" | "officialMixApiKey"> & { id?: string },
+): boolean {
+  return !!profile.id && independentProxyProfiles.has(profile.id)
+    && (profile.relayMode !== "official" || profile.officialMixApiKey);
+}
 
 export type RelayModelRouteIssue = {
   kind: "incomplete" | "duplicate" | "self" | "missingTarget" | "aggregateTarget" | "targetProtocol" | "targetCredentials";
@@ -59,11 +86,87 @@ export function findRelayModelRouteIssue(
       if (target.protocol !== "responses") return { kind: "targetProtocol", model, sourceRelayId: source.id };
       const targetHasApiCredentials =
         !(target.relayMode === "official" && !target.officialMixApiKey)
-        && Boolean(target.baseUrl.trim() && target.apiKey.trim());
+        && Boolean(
+          target.baseUrl.trim()
+          && (target.apiKey.trim() || (target.relayMode === "pureApi" && target.noAuth)),
+        );
       if (!targetHasApiCredentials) return { kind: "targetCredentials", model, sourceRelayId: source.id };
     }
   }
   return null;
+}
+
+export function webSearchHistoryCompatEnabled(
+  profile: Pick<RelayModelRouteProfile, "protocol" | "relayMode" | "officialMixApiKey" | "webSearchHistoryCompat">,
+): boolean {
+  return profile.webSearchHistoryCompat === true
+    && profile.protocol === "responses"
+    && profile.relayMode !== "aggregate"
+    && (profile.relayMode !== "official" || profile.officialMixApiKey);
+}
+
+export function localCompactionPromptAtEndEnabled(
+  profile: Pick<RelayModelRouteProfile, "protocol" | "relayMode" | "officialMixApiKey" | "localCompactionPromptAtEnd">,
+): boolean {
+  return profile.localCompactionPromptAtEnd === true
+    && (profile.protocol === "responses" || profile.protocol === "chatCompletions")
+    && profile.relayMode !== "aggregate"
+    && (profile.relayMode !== "official" || profile.officialMixApiKey);
+}
+
+/** #228：转发前移除托管生图工具，只对第三方 Responses 上游生效，且要走本地代理。 */
+export function stripImageGenerationToolEnabled(
+  profile: Pick<RelayModelRouteProfile, "protocol" | "relayMode" | "officialMixApiKey" | "stripImageGenerationTool">,
+): boolean {
+  return profile.stripImageGenerationTool === true
+    && profile.protocol === "responses"
+    && profile.relayMode !== "aggregate"
+    && (profile.relayMode !== "official" || profile.officialMixApiKey);
+}
+
+/** #2870：转发前移除 Responses 图片 `detail`，只对第三方 Responses 上游生效，且要走本地代理。 */
+export function stripResponsesImageDetailEnabled(
+  profile: Pick<RelayModelRouteProfile, "protocol" | "relayMode" | "officialMixApiKey" | "stripResponsesImageDetail">,
+): boolean {
+  return profile.stripResponsesImageDetail === true
+    && profile.protocol === "responses"
+    && profile.relayMode !== "aggregate"
+    && (profile.relayMode !== "official" || profile.officialMixApiKey);
+}
+
+/** 转发前移除 Responses 顶层 `include` 里的 `output.encrypted_content`，只对第三方 Responses 上游生效。 */
+export function stripResponsesOutputEncryptedContentEnabled(
+  profile: Pick<RelayModelRouteProfile, "protocol" | "relayMode" | "officialMixApiKey" | "stripResponsesOutputEncryptedContent">,
+): boolean {
+  return profile.stripResponsesOutputEncryptedContent === true
+    && profile.protocol === "responses"
+    && profile.relayMode !== "aggregate"
+    && (profile.relayMode !== "official" || profile.officialMixApiKey);
+}
+
+/** 大图压缩：超过阈值的 base64 图片缩放转 JPEG；不限协议，聚合与官方直连不处理。 */
+export function imageCompressEnabled(
+  profile: Pick<RelayModelRouteProfile, "relayMode" | "officialMixApiKey" | "imageCompress" | "protocol">,
+): boolean {
+  return (profile.imageCompress === true || (profile.imageCompress === "history" && profile.protocol === "responses"))
+    && profile.relayMode !== "aggregate"
+    && (profile.relayMode !== "official" || profile.officialMixApiKey);
+}
+
+/** 上游 Zstd 请求体压缩（#3578）：转发 HTTP JSON 请求体前以 Zstd 无损压缩；聚合与官方直连不处理。 */
+export function zstdRequestCompressionEnabled(
+  profile: Pick<RelayModelRouteProfile, "relayMode" | "officialMixApiKey" | "zstdRequestCompression">,
+): boolean {
+  return profile.zstdRequestCompression === true
+    && profile.relayMode !== "aggregate"
+    && (profile.relayMode !== "official" || profile.officialMixApiKey);
+}
+
+/** #1433：纯 API 下让 Codex 注册原生生图工具，生图请求要经本地代理转给供应商。 */
+export function pureApiImageGenerationEnabled(
+  profile: Pick<RelayModelRouteProfile, "relayMode" | "pureApiImageGeneration">,
+): boolean {
+  return profile.pureApiImageGeneration === true && profile.relayMode === "pureApi";
 }
 
 export function settingsRequireLocalHelper(settings: RelayModelRouteSettings): boolean {
@@ -73,10 +176,32 @@ export function settingsRequireLocalHelper(settings: RelayModelRouteSettings): b
   if (!active) return false;
   return active.relayMode === "aggregate"
     || active.protocol === "chatCompletions"
+    || (active.relayMode === "pureApi" && active.noAuth === true)
     || (active.relayMode === "official" && active.officialMixApiKey)
+    || independentProxyEnabled(active)
+    || webSearchHistoryCompatEnabled(active)
+    || localCompactionPromptAtEndEnabled(active)
+    || requestCompatibilityEnabled(active)
+    || stripImageGenerationToolEnabled(active)
+    || stripResponsesImageDetailEnabled(active)
+    || stripResponsesOutputEncryptedContentEnabled(active)
+    || imageCompressEnabled(active)
+    || zstdRequestCompressionEnabled(active)
+    || pureApiImageGenerationEnabled(active)
     || normalizeRelayModelRoutes(active.modelRoutes).some(
       (route) => Boolean(route.model.trim() && route.targetRelayId.trim()),
     );
+}
+
+export function requestCompatibilityEnabled(profile: Pick<RelayModelRouteProfile, "protocol" | "relayMode" | "officialMixApiKey" | "strictResponsesReasoning" | "modelMetadata">): boolean {
+  if (profile.relayMode === "official" && !profile.officialMixApiKey) return false;
+  if (profile.protocol === "responses" && profile.strictResponsesReasoning === true) return true;
+  if (!profile.modelMetadata?.includes("codex_plus_reasoning_parameters")) return false;
+  try {
+    const map: unknown = JSON.parse(profile.modelMetadata);
+    return !!map && typeof map === "object" && !Array.isArray(map) && Object.values(map).some((entry) =>
+      entry && typeof entry === "object" && ["omit", "passthrough"].includes(entry.codex_plus_reasoning_parameters));
+  } catch { return false; }
 }
 
 export function modelRouteSaveRequiresRestart(
@@ -85,23 +210,10 @@ export function modelRouteSaveRequiresRestart(
   activeLiveBaseUrl: string,
 ): boolean {
   if (!proposed.relayProfilesEnabled) return false;
-  const active = proposed.relayProfiles.find((profile) => profile.id === proposed.activeRelayId)
-    ?? proposed.relayProfiles[0];
-  const activeHasRoutes = active
-    ? normalizeRelayModelRoutes(active.modelRoutes).some(
-      (route) => Boolean(route.model.trim() && route.targetRelayId.trim()),
-    )
-    : false;
-  if (!activeHasRoutes) return false;
-  const currentActive = current.relayProfiles.find((profile) => profile.id === current.activeRelayId)
-    ?? current.relayProfiles[0];
-  const currentActiveHasRoutes = currentActive
-    ? normalizeRelayModelRoutes(currentActive.modelRoutes).some(
-      (route) => Boolean(route.model.trim() && route.targetRelayId.trim()),
-    )
-    : false;
+  if (!settingsRequireLocalHelper(proposed)) return false;
+  const currentRequiresHelper = settingsRequireLocalHelper(current);
   // Persisted enhancement/protocol settings do not prove the already-running helper is healthy.
-  // The first active route therefore always uses the restart transaction.
-  if (!currentActiveHasRoutes) return true;
+  // The first helper-dependent configuration therefore always uses the restart transaction.
+  if (!currentRequiresHelper) return true;
   return activeLiveBaseUrl.trim() !== PROTOCOL_PROXY_BASE_URL;
 }

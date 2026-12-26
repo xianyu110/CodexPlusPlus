@@ -13,6 +13,7 @@ export type RelayProfile = {
   protocol: RelayProtocol;
   relayMode: string;
   officialMixApiKey: boolean;
+  hideOfficialUsageAlert: boolean;
   testModel: string;
   configContents: string;
   authContents: string;
@@ -27,9 +28,10 @@ export type RelayProfile = {
 export type PresetPatch = Partial<RelayProfile>;
 
 const categoryLabels: Record<string, string> = {
-  official: t("官方"),
-  cn_official: t("中国官方"),
-  third_party: t("第三方"),
+  get official() { return t("官方"); },
+  get cn_official() { return t("中国官方"); },
+  get aggregator() { return t("聚合/中转"); },
+  get third_party() { return t("第三方"); },
 };
 
 const initialFor = (name: string): string => {
@@ -47,6 +49,7 @@ export function createPresetPatch(preset: ProviderPreset): PresetPatch {
     modelList: preset.modelList?.join("\n") ?? "",
     relayMode: preset.category === "official" ? "official" : "pureApi",
     officialMixApiKey: false,
+    hideOfficialUsageAlert: false,
   };
 }
 
@@ -160,7 +163,7 @@ function PresetButton({
     <button
       className="preset-btn"
       onClick={() => onSelect(preset)}
-      title={preset.baseUrl}
+      title={`${preset.websiteUrl ?? ""}\n${preset.baseUrl}`}
       type="button"
     >
       <span className="preset-btn-icon">{initialFor(preset.name)}</span>

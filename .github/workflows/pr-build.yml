@@ -2,17 +2,87 @@ name: PR build artifacts
 
 on:
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
+    inputs:
+      rust_test_filter:
+        description: "只跑名字匹配的 Rust 用例并串行执行（留空跑全量），排查平台相关失败时用"
+        default: ""
+        required: false
 
 permissions:
   contents: read
 
+# 同一个 PR / main 推了新提交就取消旧的那轮，只跑最新的：main 上多个会话轮流推送时，
+# 旧的一轮会一直压着新的排队（实测排过 11 分钟）。手动触发是专门要安装包的，单独成组、不被推送取消。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # 常规 PR / main：数据层只依赖 core，不需要桌面构建或前端产物。
+  # 在独立 runner 与主套件并行，进程内仍串行，避免大行夹具争抢共享内存预算。
+  # 手动打包时保留原先的就地验证，确保数据层失败时不会继续上传对应平台的安装包。
+  data-tests:
+    if: github.event_name != 'workflow_dispatch'
+    name: Data tests (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            cache_key: windows
+          - runner: ubuntu-24.04
+            cache_key: linux-linux-deb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.cache_key }}
+          save-if: false
+      - name: Check sherpa-onnx prebuilt cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/prepare-sherpa-cache.mjs
+          cargo clean --package sherpa-onnx-sys
+      - name: Rust tests
+        # 桌面任务的缓存可能记住了系统 -llzma，独立 Ubuntu runner 没有开发库。
+        # lzma-sys 跟踪此变量并从随包源码静态构建；MSVC 本来就走静态分支。
+        env:
+          LZMA_API_STATIC: "1"
+        run: cargo test -p codex-plus-data -- --test-threads=1
+
   windows-artifacts:
-    name: Windows artifacts
-    runs-on: windows-latest
+    name: Windows artifacts (${{ matrix.windows_arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            windows_arch: x64
+            artifact_suffix: ""
+            run_tests: true
+          # arm64 只验证能编译；测试与架构无关，x64 跑一遍即可，免得 Windows CI 时间翻倍。
+          - runner: windows-11-arm
+            windows_arch: arm64
+            artifact_suffix: "-arm64"
+            run_tests: false
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -25,12 +95,374 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      # 只缓存第三方依赖的编译产物（rust-cache 会剔除本仓库 crate）。只在 main 上写缓存：
+      # PR 读 main 的缓存，各 PR 不再各占一份，免得 10 GB 配额被挤爆、main 的缓存被逐出。
+      # 这份只有测试用的 dev 产物；发版用的 release 依赖缓存由 release-cache.yml 单独维护。
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check sherpa-onnx prebuilt cache
+        shell: bash
+        # 缓存可能只保留 lib 目录；同时失效 build-script 输出，确保首次测试前重新解压。
+        run: |
+          node --test scripts/tests/prepare-sherpa-cache.test.cjs
+          node scripts/prepare-sherpa-cache.mjs
+          cargo clean --package sherpa-onnx-sys
+
       - name: Install NSIS
-        run: choco install nsis -y
+        # 安装包只在手动触发时打，PR 和推送 main 都不需要 NSIS。
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $makensis = $null
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            choco install nsis -y --no-progress
+            # Chocolatey 可能在下载失败后返回成功，必须实际验证编译器。
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+              "$env:ProgramFiles\NSIS\makensis.exe"
+            )
+            $makensis = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+            if (-not $makensis) {
+              $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
+              if ($command) { $makensis = $command.Source }
+            }
+            if ($makensis) {
+              & $makensis /VERSION
+              if ($LASTEXITCODE -eq 0) { break }
+            }
+            $makensis = $null
+            if ($attempt -lt 3) { Start-Sleep -Seconds (10 * $attempt) }
+          }
+          if (-not $makensis) { throw "NSIS 安装失败或编译器不可用，停止 PR 构建。" }
 
       - name: Install frontend dependencies
         working-directory: apps/codex-plus-manager
-        run: npm install --package-lock=false
+        run: npm ci
+
+      - name: Frontend tests
+        if: matrix.run_tests
+        working-directory: apps/codex-plus-manager
+        run: npm test
+
+      - name: Native Fast regression tests
+        if: matrix.run_tests
+        run: >-
+          node --test
+          assets/inject/native-fast-rspack.test.cjs
+          scripts/tests/check-native-fast.test.cjs
+
+      # 完整 Cargo 套件已执行 unlock（含 module、settings）和 predictions。
+      # 手动筛选 Rust 测试时仍须保留这两份原生脚本回归。
+      - name: Native renderer tests for filtered Rust runs
+        if: matrix.run_tests && inputs.rust_test_filter
+        run: node --test assets/inject/native-fast-unlock.test.cjs assets/inject/native-predictions.test.cjs
+
+      - name: Check native browser inspector bundle
+        if: matrix.run_tests
+        run: node scripts/assemble-native-browser-inspector.mjs --check
+
+      - name: TypeScript check
+        if: matrix.run_tests
+        working-directory: apps/codex-plus-manager
+        run: npm run check
+
+      - name: Build frontend
+        working-directory: apps/codex-plus-manager
+        run: npm run vite:build
+
+      - name: Rust tests
+        if: matrix.run_tests
+        # 有用例卡死时到点失败，不要一直占着 runner 到作业 6 小时上限（编译加测试平时 20 分钟左右）。
+        timeout-minutes: 60
+        env:
+          RUST_TEST_FILTER: ${{ inputs.rust_test_filter }}
+        run: |
+          if ($env:RUST_TEST_FILTER) {
+            cargo test --workspace -- $env:RUST_TEST_FILTER --test-threads=1
+          } else {
+            cargo test --workspace --exclude codex-plus-data
+          }
+
+      - name: Data tests (shared memory budget)
+        if: github.event_name == 'workflow_dispatch' && matrix.run_tests && !inputs.rust_test_filter
+        timeout-minutes: 60
+        # 大行索引用例共享进程级缓冲预算，避免不同夹具并发耗尽预算而提前返回 partial。
+        run: cargo test -p codex-plus-data -- --test-threads=1
+
+      - name: Build application (no tests)
+        # 不跑测试的架构（arm64）只做编译链接检查；手动触发时下面会编 release，这里跳过。
+        if: ${{ !matrix.run_tests && github.event_name != 'workflow_dispatch' }}
+        run: cargo build --workspace
+
+      - name: Build release application
+        # PR 和推送 main 只跑测试：release 是第二套完整编译，Windows 上要多 10 分钟左右。
+        # 要安装包时手动触发本 workflow；release profile 才有的问题由 release-cache.yml（Cargo.lock 变化时）
+        # 和发版的 release-assets.yml 兜住。
+        if: github.event_name == 'workflow_dispatch'
+        run: cargo build --release
+
+      - name: Stage Windows app files
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/windows/app | Out-Null
+          Copy-Item target/release/codex-plus-plus.exe dist/windows/app/
+          if ((Get-ChildItem dist/windows/app -Filter *.exe).Count -ne 1) { throw "Windows 安装包必须只有一个应用程序。" }
+
+      - name: Build Windows installer
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $version = "$env:GITHUB_REF_NAME".TrimStart("v", "V")
+          $version = $version -replace '[\\/]', '-'
+          if (-not $version -or $version -eq "main") {
+            $version = "0.0.0-${{ github.run_number }}"
+          }
+          # NSIS 的 64 位安装目录与 Chocolatey PATH 更新均需要兼容。
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe"
+          )
+          $makensis = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (-not $makensis) {
+            $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
+            if ($command) { $makensis = $command.Source }
+          }
+          if (-not $makensis) {
+            throw "NSIS 编译器未找到，检查 Chocolatey 安装结果。"
+          }
+          Push-Location scripts/installer/windows
+          try {
+            # 版本资源只收 X.X.X.X：去掉预发布后缀；手动在分支上跑（版本是分支名）时用 0.0.0.0。
+            $viVersion = if ($version -match '^(\d+)\.(\d+)\.(\d+)') { "$($Matches[1]).$($Matches[2]).$($Matches[3]).0" } else { "0.0.0.0" }
+            & $makensis "/INPUTCHARSET" "UTF8" "/DVERSION=$version" "/DVI_VERSION=$viVersion" "/DARCH=${{ matrix.windows_arch }}" CodexPlusPlus.nsi
+            if ($LASTEXITCODE -ne 0) { throw "NSIS 打包失败，退出码 $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Upload Windows binaries
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-plus-plus-windows-binaries${{ matrix.artifact_suffix }}
+          path: dist/windows/app/*
+          if-no-files-found: error
+
+      - name: Upload Windows installer
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-plus-plus-windows-installer${{ matrix.artifact_suffix }}
+          path: dist/windows/*.exe
+          if-no-files-found: error
+
+  macos-dmg:
+    # PR / 推送 main 只做 cargo check：Windows、Linux 编不到 macOS 专属代码（录屏、objc 等），
+    # 这里是唯一的编译检查。双架构通用包（ad-hoc 签名）只在手动触发时打，发版走 release-assets.yml。
+    name: macOS DMG (universal)
+    # macos-14 镜像 2026-11-02 退役，期间还有计划性停机（任务分配 runner 前就被取消）。
+    runs-on: macos-15
+    env:
+      # 与 Info.plist 的 LSMinimumSystemVersion 一致，不随 runner 的 SDK 抬高 C 依赖的最低系统版本。
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      # 只缓存第三方依赖的编译产物（rust-cache 会剔除本仓库 crate）。只在 main 上写缓存：
+      # PR 读 main 的缓存，各 PR 不再各占一份，免得 10 GB 配额被挤爆、main 的缓存被逐出。
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          # 推送时只有 check 产物；发版用的 release 依赖缓存由 release-cache.yml 单独维护。
+          shared-key: macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install frontend dependencies
+        working-directory: apps/codex-plus-manager
+        run: npm ci
+
+      - name: Native Fast regression tests
+        run: >-
+          node --test
+          assets/inject/native-fast-unlock.test.cjs
+          assets/inject/native-fast-rspack.test.cjs
+          assets/inject/native-predictions.test.cjs
+          scripts/tests/check-native-fast.test.cjs
+
+      - name: Check native browser inspector bundle
+        run: node scripts/assemble-native-browser-inspector.mjs --check
+
+      - name: Build frontend
+        working-directory: apps/codex-plus-manager
+        run: npm run vite:build
+
+      - name: Check macOS build
+        if: github.event_name != 'workflow_dispatch'
+        run: cargo check --workspace --all-targets
+
+      # check 缓存可能只留下空的 lib 目录。与发版流程一致，先检查预编译库，
+      # 再让两个架构的构建脚本重新解析库路径。
+      - name: Check sherpa-onnx prebuilt cache
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          node --test scripts/tests/prepare-sherpa-cache.test.cjs
+          node scripts/prepare-sherpa-cache.mjs
+          for target in x86_64-apple-darwin aarch64-apple-darwin; do
+            cargo clean --release --package sherpa-onnx-sys --target "$target"
+          done
+
+      - name: Build universal macOS DMG
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${VERSION#V}"
+          VERSION="${VERSION//\//-}"
+          if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
+            VERSION="0.0.0-${GITHUB_RUN_NUMBER}"
+          fi
+          # 未设置 MACOS_SIGNING_IDENTITY，脚本自动退回 ad-hoc 签名。
+          bash scripts/installer/macos/build-universal.sh "$VERSION"
+
+      - name: Verify macOS bundle structure
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          test -L "dist/macos/stage/Applications"
+          test "$(readlink "dist/macos/stage/Applications")" = "/Applications"
+          apps=(dist/macos/stage/*.app)
+          test "${#apps[@]}" = "2"
+          test -f "dist/macos/stage/.hidden"
+          grep -qx "Codex++ 管理工具.app" "dist/macos/stage/.hidden"
+          for app in "dist/macos/stage/Codex++.app" "dist/macos/stage/Codex++ 管理工具.app"; do
+            test -f "$app/Contents/Info.plist"
+            test -f "$app/Contents/PkgInfo"
+            test -x "$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+            if [[ "$app" == *"管理工具.app" ]]; then
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = "com.bigpizzav3.codexplusplus.manager"
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = "CodexPlusPlusManager"
+            else
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = "com.bigpizzav3.codexplusplus"
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = "CodexPlusPlus"
+            fi
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CodexPlusUnifiedApp' "$app/Contents/Info.plist")" = "true"
+            plutil -lint "$app/Contents/Info.plist" >/dev/null
+            codesign -dv "$app" >/dev/null 2>&1
+            echo "verified: $app"
+          done
+
+      - name: Upload macOS DMG
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-plus-plus-macos-universal-dmg
+          path: dist/macos/*.dmg
+          if-no-files-found: error
+
+  linux-deb:
+    name: Linux DEB (Ubuntu 24.04, amd64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # 只缓存第三方依赖的编译产物（rust-cache 会剔除本仓库 crate）。只在 main 上写缓存：
+      # PR 读 main 的缓存，各 PR 不再各占一份，免得 10 GB 配额被挤爆、main 的缓存被逐出。
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          # 原 key: linux + job id linux-deb；显式写出相同键供 data-tests 复用。
+          shared-key: linux-linux-deb
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check sherpa-onnx prebuilt cache
+        shell: bash
+        run: |
+          node --test scripts/tests/prepare-sherpa-cache.test.cjs
+          node scripts/prepare-sherpa-cache.mjs
+          cargo clean --package sherpa-onnx-sys
+
+      # runner 默认的 azure.archive.ubuntu.com 偶尔整段连不上（2026-11-11 所有 Linux 作业在这里卡了一个多小时）：
+      # 单次尝试限时，失败后换官方源再装一次，整步到点失败，不再一直占着 runner。
+      - name: Install Linux build dependencies
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          pkgs="build-essential curl git pkg-config libssl-dev libsqlite3-dev \
+            libdbus-1-dev libglib2.0-dev libgtk-3-dev \
+            libayatana-appindicator3-dev libjavascriptcoregtk-4.1-dev \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libz3-dev"
+          apt="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15"
+          # 限时只包住下载，避免超时时打断 dpkg 解包，导致换源后也无法重试。
+          download_deps() {
+            timeout "$1" bash -c "$apt update -qq && $apt install -y --no-install-recommends --download-only $pkgs"
+          }
+          # 新版 runner 的源写成 mirror+file:/etc/apt/apt-mirrors.txt（里面是 azure 镜像），旧版直接写 azure 地址，两种都换。
+          use_official_mirror() {
+            echo "::warning::默认 Ubuntu 镜像不可用，改用 archive.ubuntu.com"
+            for f in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do
+              if [ -f "$f" ]; then
+                sudo sed -i -e 's#mirror+file:/etc/apt/apt-mirrors.txt#http://archive.ubuntu.com/ubuntu#g' \
+                  -e 's#http://azure.archive.ubuntu.com/ubuntu#http://archive.ubuntu.com/ubuntu#g' "$f"
+              fi
+            done
+          }
+          # 域名都解析不了时 apt 要白等好几分钟才放弃（2026-11-11 实测），先探一下，不通直接换。
+          # 默认镜像卡住时尽早切换，官方源保留原来的完整预算。
+          if ! timeout 10 getent hosts azure.archive.ubuntu.com >/dev/null || ! download_deps 120; then
+            use_official_mirror
+            download_deps 480
+          fi
+          $apt install -y --no-install-recommends --no-download $pkgs
+      - name: Install frontend dependencies
+        working-directory: apps/codex-plus-manager
+        run: npm ci
+
+      - name: Frontend tests
+        working-directory: apps/codex-plus-manager
+        run: npm test
+
+      - name: Native Fast regression tests
+        run: >-
+          node --test
+          assets/inject/native-fast-rspack.test.cjs
+          scripts/tests/check-native-fast.test.cjs
+
+      - name: Check native browser inspector bundle
+        run: node scripts/assemble-native-browser-inspector.mjs --check
+
+      - name: Check i18n dictionary coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(node tools/i18n-verify.mjs 2>&1 || true)"
+          echo "$out" | grep -E '^(plain|template|  MISSING|Dictionary)' || true
+          if echo "$out" | grep -q 'MISSING from dictionary'; then
+            echo "$out"
+            exit 1
+          fi
 
       - name: TypeScript check
         working-directory: apps/codex-plus-manager
@@ -41,113 +473,124 @@ jobs:
         run: npm run vite:build
 
       - name: Rust tests
-        run: cargo test --workspace
+        # 有用例卡死时到点失败，不要一直占着 runner 到作业 6 小时上限（编译加测试平时 20 分钟左右）。
+        timeout-minutes: 60
+        run: cargo test --workspace --exclude codex-plus-data
 
-      - name: Build release binaries
-        run: cargo build --release
+      - name: Data tests (shared memory budget)
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 60
+        # 与 Windows 一致，只串行化共用全局缓冲预算的 data 测试。
+        run: cargo test -p codex-plus-data -- --test-threads=1
 
-      - name: Stage Windows app files
-        shell: pwsh
+      # 以下打 DEB 的步骤只在手动触发时跑；PR 和推送 main 只跑测试。
+      - name: Build Linux application
+        if: github.event_name == 'workflow_dispatch'
+        run: cargo build --release -p codex-plus-manager
+      - name: Check default version outside repository
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
         run: |
-          New-Item -ItemType Directory -Force dist/windows/app | Out-Null
-          Copy-Item target/release/codex-plus-plus.exe dist/windows/app/
-          Copy-Item target/release/codex-plus-plus-manager.exe dist/windows/app/
-
-      - name: Build Windows installer
-        shell: pwsh
+          set -euo pipefail
+          cd /tmp
+          "$GITHUB_WORKSPACE/scripts/installer/linux/build-deb.sh" --help
+          test -f "$GITHUB_WORKSPACE/apps/codex-plus-manager/package.json"
+      - name: Build DEB from outside repository
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
         run: |
-          $version = "${{ github.ref_name }}".TrimStart("v", "V")
-          $version = $version -replace '[\\/]', '-'
-          if (-not $version -or $version -eq "main") {
-            $version = "0.0.0-${{ github.run_number }}"
-          }
-          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (-not (Test-Path $makensis)) {
-            $makensis = "makensis"
-          }
-          Push-Location scripts/installer/windows
-          & $makensis "/INPUTCHARSET" "UTF8" "/DVERSION=$version" CodexPlusPlus.nsi
-          Pop-Location
-
-      - name: Upload Windows binaries
+          set -euo pipefail
+          cd /tmp
+          bash "$GITHUB_WORKSPACE/scripts/installer/linux/build-deb.sh" --package-only
+      - name: Verify package and install
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb_file="$(find dist/linux -maxdepth 1 -name "*.deb" -print -quit)"
+          test -n "$deb_file"
+          test "$(dpkg-deb -f "$deb_file" Package)" = "codex-plus-plus"
+          test "$(dpkg-deb -f "$deb_file" Version)" = "$(node -p 'require("./apps/codex-plus-manager/package.json").version')"
+          dpkg-deb -c "$deb_file" | grep -F "./usr/bin/codex-plus-plus"
+          if dpkg-deb -c "$deb_file" | grep -Fq "./usr/bin/codex-plus-plus-manager"; then exit 1; fi
+          sudo apt-get install -y "./$deb_file"
+          test -x /usr/bin/codex-plus-plus
+          dpkg -V codex-plus-plus
+          ldd /usr/bin/codex-plus-plus | tee /tmp/codex-plus-plus-ldd.log
+          ! grep -q "not found" /tmp/codex-plus-plus-ldd.log
+      - name: Upload DEB
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: codex-plus-plus-windows-binaries
-          path: dist/windows/app/*
+          name: codex-plus-plus-linux-amd64-deb
+          path: dist/linux/*.deb
           if-no-files-found: error
 
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: codex-plus-plus-windows-installer
-          path: dist/windows/*.exe
-          if-no-files-found: error
-
-  macos-dmg:
-    name: macOS DMG (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-          - arch: arm64
-            runner: macos-14
-            target: aarch64-apple-darwin
+  # Arch Linux pacman 包：仅在手动触发（workflow_dispatch）时运行，用于验证打包脚本与依赖。
+  linux-pacman:
+    if: github.event_name == 'workflow_dispatch'
+    name: Linux pacman (Arch Linux, x86_64)
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux:latest
+    env:
+      CARGO_HOME: /home/builder/.cargo
     steps:
+      - name: Install container prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed git sudo rust nodejs npm
+
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
         with:
-          node-version: "22"
+          shared-key: linux-pacman
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Install frontend dependencies
-        working-directory: apps/codex-plus-manager
-        run: npm install --package-lock=false
-
-      - name: Build frontend
-        working-directory: apps/codex-plus-manager
-        run: npm run vite:build
-
-      - name: Build release binaries
-        run: cargo build --release --target ${{ matrix.target }}
-
-      - name: Build macOS DMG
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          VERSION="${VERSION#V}"
-          VERSION="${VERSION//\//-}"
-          if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
-            VERSION="0.0.0-${GITHUB_RUN_NUMBER}"
-          fi
-          BINARY_DIR="$PWD/target/${{ matrix.target }}/release" bash scripts/installer/macos/package-dmg.sh "$VERSION" "${{ matrix.arch }}"
-
-      - name: Verify macOS bundle structure
+      - name: Prepare non-root build user
+        shell: bash
         run: |
           set -euo pipefail
-          test -L "dist/macos/stage/Applications"
-          test "$(readlink "dist/macos/stage/Applications")" = "/Applications"
-          for app in "dist/macos/stage/Codex++.app" "dist/macos/stage/Codex++ 管理工具.app"; do
-            test -f "$app/Contents/Info.plist"
-            test -f "$app/Contents/PkgInfo"
-            test -x "$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
-            plutil -lint "$app/Contents/Info.plist" >/dev/null
-            codesign -dv "$app" >/dev/null 2>&1
-            echo "verified: $app"
-          done
+          useradd --create-home --shell /bin/bash builder
+          echo 'builder ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/builder
+          chmod 440 /etc/sudoers.d/builder
+          mkdir -p /home/builder/.cargo
+          chown -R builder:builder /home/builder "$GITHUB_WORKSPACE"
 
-      - name: Upload macOS DMG
+      - name: Build pacman package
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -u builder -H bash -c "cd \"$GITHUB_WORKSPACE\" && bash scripts/installer/linux/build-pacman.sh"
+
+      - name: Verify package metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg_file="$(find dist/linux -maxdepth 1 -name '*.pkg.tar.zst' -print -quit)"
+          test -n "$pkg_file"
+          pacman -Qip "$pkg_file"
+          test "$(pacman -Qip "$pkg_file" | awk -F': ' '/^Name/ {print $2}')" = "codex-plus-plus"
+          test "$(pacman -Qip "$pkg_file" | awk -F': ' '/^Architecture/ {print $2}')" = "x86_64"
+          # 真装一次：依赖名写错（例如 Arch 仓库里没有某个包）会在这里直接失败。
+          pacman -U --noconfirm "$pkg_file"
+          test -x /usr/bin/codex-plus-plus
+          ldd /usr/bin/codex-plus-plus | tee /tmp/codex-plus-plus-ldd.log
+          ! grep -q "not found" /tmp/codex-plus-plus-ldd.log
+          # epoch=1 时 makepkg 产物文件名含冒号（1:x.y.z-1），upload-artifact@v4 禁止路径中出现 ':'；
+          # 与 release-assets.yml 保持一致，复制到不含冒号的统一文件名后再上传。
+          version="$(node -p 'require("./apps/codex-plus-manager/package.json").version')"
+          mkdir -p dist/release
+          cp "$pkg_file" "dist/release/CodexPlusPlus-${version}-linux-x86_64.pkg.tar.zst"
+
+      - name: Upload pacman package
         uses: actions/upload-artifact@v4
         with:
-          name: codex-plus-plus-macos-${{ matrix.arch }}-dmg
-          path: dist/macos/*.dmg
+          name: codex-plus-plus-linux-x86_64-pacman
+          path: dist/release/*.pkg.tar.zst
           if-no-files-found: error

@@ -8,6 +8,133 @@ use crate::settings::{RelayMode, RelayProfile, RelayProtocol};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CcsImportOrigin {
+    pub kind: String,
+    pub database: String,
+    pub source_id: String,
+}
+
+fn legacy_source_id_matches(profile_id: &str, source_id: &str) -> bool {
+    let base = format!("ccs-{}", sanitize_id(source_id));
+    profile_id == base || profile_id.strip_prefix(&format!("{base}-"))
+        .and_then(|suffix| suffix.parse::<u64>().ok()).is_some_and(|suffix| suffix >= 2)
+}
+
+fn legacy_profile_matches_source(profile: &RelayProfile, provider: &CcsProviderImport) -> bool {
+    legacy_source_id_matches(&profile.id, &provider.source_id)
+        && (profile.name.ends_with("（ccswitch）") || profile.name.ends_with("(ccswitch)"))
+        && strip_ccs_name_suffix(&profile.name) == strip_ccs_name_suffix(&provider.name)
+        && profile.protocol == provider.protocol
+        && profile.upstream_base_url.trim().trim_end_matches('/') == provider.base_url.trim().trim_end_matches('/')
+}
+
+/// 来源身份来自实际解析成功的库路径；常规 DB 替换不会改变身份。
+pub fn import_providers_with_origins(
+    settings: &mut crate::settings::BackendSettings,
+    source: &CcsProviderSource,
+    bindings: &std::collections::BTreeMap<String, String>,
+) -> anyhow::Result<(usize, usize)> {
+    if source.providers.is_empty() {
+        return Ok((0, 0));
+    }
+    let mut source_ids = std::collections::HashSet::new();
+    for provider in &source.providers {
+        anyhow::ensure!(!provider.source_id.trim().is_empty() && source_ids.insert(&provider.source_id),
+            "cc-switch 来源 ID 为空或重复，未导入任何供应商");
+    }
+    let database = source.db_path.canonicalize()?.to_string_lossy().to_string();
+    let mut next = settings.clone();
+    let mut imported = 0;
+    let mut linked = 0;
+    for provider in &source.providers {
+        let origin = CcsImportOrigin {
+            kind: "cc-switch".into(),
+            database: database.clone(),
+            source_id: provider.source_id.clone(),
+        };
+        let existing: Vec<_> = next
+            .ccs_import_sources
+            .iter()
+            .filter(|(id, value)| {
+                **value == origin && next.relay_profiles.iter().any(|p| &p.id == *id)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if existing.len() > 1 {
+            anyhow::bail!("同一 cc-switch 来源已关联多个供应商，请先明确关联关系");
+        }
+        if !existing.is_empty() {
+            if bindings
+                .get(&provider.source_id)
+                .is_some_and(|id| id != &existing[0])
+            {
+                anyhow::bail!("此 cc-switch 来源已经导入，不能自动改绑其他供应商");
+            }
+            continue;
+        }
+        let explicit = bindings
+            .get(&provider.source_id)
+            .filter(|id| !id.trim().is_empty());
+        let candidates: Vec<_> = next
+            .relay_profiles
+            .iter()
+            .filter(|profile| {
+                legacy_profile_matches_source(profile, provider)
+                    && !next.ccs_import_sources.contains_key(&profile.id)
+            })
+            .map(|profile| profile.id.clone())
+            .collect();
+        let target = if let Some(id) = explicit {
+            if !next.relay_profiles.iter().any(|profile| &profile.id == id) {
+                anyhow::bail!("关联供应商不存在：{id}");
+            }
+            if next
+                .ccs_import_sources
+                .get(id)
+                .is_some_and(|old| old != &origin)
+            {
+                anyhow::bail!("供应商 {id} 已关联其他来源，不能覆盖来源");
+            }
+            Some(id.clone())
+        } else if candidates.len() == 1 {
+            let profile = next.relay_profiles.iter().find(|profile| profile.id == candidates[0]).expect("candidate profile");
+            anyhow::ensure!(source.providers.iter().filter(|source| legacy_profile_matches_source(profile, source)).count() == 1,
+                "多个 cc-switch 来源匹配同一旧供应商，请显式选择来源关联，未自动合并");
+            Some(candidates[0].clone())
+        } else {
+            if candidates.len() > 1
+                || next.relay_profiles.iter().any(|profile| {
+                    !next.ccs_import_sources.contains_key(&profile.id)
+                        && legacy_source_id_matches(&profile.id, &provider.source_id)
+                })
+            {
+                anyhow::bail!(
+                    "旧 cc-switch 供应商「{}」来源不明确，请在导入菜单选择已有供应商进行关联",
+                    provider.name
+                );
+            }
+            None
+        };
+        if let Some(id) = target {
+            next.ccs_import_sources.insert(id, origin);
+            linked += 1;
+        } else {
+            let ids: Vec<_> = next
+                .relay_profiles
+                .iter()
+                .map(|profile| profile.id.clone())
+                .collect();
+            let profile = relay_profile_from_ccs(provider, &ids);
+            next.ccs_import_sources.insert(profile.id.clone(), origin);
+            next.relay_profiles.push(profile);
+            imported += 1;
+        }
+    }
+    *settings = next;
+    Ok((imported, linked))
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CcsProviderImport {
     pub source_id: String,
     pub name: String,
@@ -16,6 +143,68 @@ pub struct CcsProviderImport {
     pub protocol: RelayProtocol,
     pub config_contents: String,
     pub auth_contents: String,
+    #[serde(default)]
+    pub catalog: ImportedCatalog,
+}
+
+/// 只导入支持的目录字段，不把源目录路径、凭据或任意模板指令写到新供应商。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedCatalog {
+    models: Vec<String>,
+    windows: std::collections::BTreeMap<String, String>,
+    metadata: serde_json::Map<String, Value>,
+}
+
+fn import_catalog(config: &Value, protocol: RelayProtocol) -> ImportedCatalog {
+    use crate::model_suffix::{parse_model_suffix, parse_window_token};
+    use crate::upstream_model_meta::{normalize_level, normalize_levels};
+    use serde_json::json;
+
+    let mut result = ImportedCatalog::default();
+    let mut seen = std::collections::HashSet::new();
+    let Some(rows) = config.pointer("/modelCatalog/models").and_then(Value::as_array) else {
+        return result;
+    };
+    for row in rows {
+        let Some(raw) = row["model"].as_str() else { continue };
+        let (slug, suffix) = parse_model_suffix(raw.trim());
+        let slug = slug.trim();
+        if slug.is_empty() || slug.contains([',', '\n', '\r']) || !seen.insert(slug.to_ascii_lowercase()) {
+            continue;
+        }
+        result.models.push(slug.to_string());
+        let window = &row["contextWindow"];
+        if let Some(tokens) = window.as_u64().filter(|n| *n > 0)
+            .or_else(|| window.as_str().and_then(parse_window_token)).or(suffix)
+        {
+            result.windows.insert(slug.to_owned(), tokens.to_string());
+        }
+        let mut fields = serde_json::Map::new();
+        if let Some(name) = row["displayName"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            fields.insert("display_name".into(), json!(name));
+        }
+        if protocol == RelayProtocol::Responses
+            && let Some(mode @ ("direct" | "code_mode_only")) = row["toolMode"].as_str()
+        {
+            fields.insert("tool_mode".into(), json!(mode));
+        }
+        if let Some(items) = row["reasoningLevels"].as_array() {
+            let levels = normalize_levels(&items.iter().filter_map(Value::as_str).collect::<Vec<_>>());
+            if let Some(highest) = levels.last() {
+                let default = row["defaultReasoningLevel"].as_str().and_then(normalize_level)
+                    .filter(|level| levels.iter().any(|item| item == level))
+                    .unwrap_or(highest);
+                fields.insert("default_reasoning_level".into(), json!(default));
+                fields.insert("supported_reasoning_levels".into(), Value::Array(levels.iter()
+                    .map(|level| json!({"effort":level, "description":level})).collect()));
+            }
+        }
+        if !fields.is_empty() {
+            result.metadata.insert(slug.to_ascii_lowercase(), Value::Object(fields));
+        }
+    }
+    result
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,9 +216,18 @@ pub struct CcsProviderSource {
 }
 
 pub fn default_ccs_db_path() -> PathBuf {
-    home_dir()
-        .join(format!(".{}-{}", "cc", "switch"))
+    let Some(home) = home_dir() else {
+        return PathBuf::new();
+    };
+    home.join(format!(".{}-{}", "cc", "switch"))
         .join(format!("{}-{}.db", "cc", "switch"))
+}
+
+pub fn default_ccs_skills_dir() -> PathBuf {
+    let Some(home) = home_dir() else {
+        return PathBuf::new();
+    };
+    home.join(".cc-switch").join("skills")
 }
 
 pub fn list_codex_providers_from_default_db() -> anyhow::Result<Vec<CcsProviderImport>> {
@@ -121,6 +319,30 @@ pub fn list_codex_providers_from_db(path: &Path) -> anyhow::Result<Vec<CcsProvid
     Ok(providers)
 }
 
+/// 这个来源里已经导入过（来源记录还在、对应的供应商也还在）的条目 id，导入对话框里标「已导入」用。
+pub fn imported_source_ids(
+    settings: &crate::settings::BackendSettings,
+    source: &CcsProviderSource,
+) -> Vec<String> {
+    let Ok(database) = source.db_path.canonicalize() else {
+        return Vec::new();
+    };
+    let database = database.to_string_lossy().to_string();
+    source
+        .providers
+        .iter()
+        .filter(|provider| {
+            settings.ccs_import_sources.iter().any(|(profile_id, origin)| {
+                origin.kind == "cc-switch"
+                    && origin.database == database
+                    && origin.source_id == provider.source_id
+                    && settings.relay_profiles.iter().any(|profile| &profile.id == profile_id)
+            })
+        })
+        .map(|provider| provider.source_id.clone())
+        .collect()
+}
+
 pub fn imported_provider_identity(provider: &RelayProfile) -> String {
     ccs_import_key(
         strip_ccs_name_suffix(&provider.name),
@@ -146,9 +368,17 @@ pub fn relay_profile_from_ccs(
         base_url: provider.base_url.clone(),
         upstream_base_url: provider.base_url.clone(),
         api_key: provider.api_key.clone(),
+        api_keys: vec![crate::settings::RelayApiKey {
+            id: "default".to_string(),
+            name: "默认".to_string(),
+            api_key: provider.api_key.clone(),
+        }],
+        active_api_key_id: "default".to_string(),
         protocol: provider.protocol,
         relay_mode: RelayMode::PureApi,
         official_mix_api_key: false,
+        inactive_mixed_api: None,
+        official_account_ref: String::new(),
         no_auth: false,
         hide_official_usage_alert: false,
         test_model: String::new(),
@@ -158,21 +388,79 @@ pub fn relay_profile_from_ccs(
         context_window: String::new(),
         auto_compact_limit: String::new(),
         model_insert_mode: Default::default(),
-        model_list: String::new(),
-        model_windows: String::new(),
+        model_list: provider.catalog.models.join("\n"),
+        model_windows: if provider.catalog.windows.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(&provider.catalog.windows).unwrap_or_default()
+        },
         model_auto_compact: String::new(),
-        model_metadata: String::new(),
+        model_metadata: if provider.catalog.metadata.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(&provider.catalog.metadata).unwrap_or_default()
+        },
         model_vlm: String::new(),
         vlm_api_key: String::new(),
         vlm_model: String::new(),
         vlm_base_url: String::new(),
+        image_compress: Default::default(),
+        zstd_request_compression: false,
+        compaction_model: String::new(),
         user_agent: String::new(),
         sub2api_enabled: false,
         sub2api_multiplier: String::new(),
         model_routes: Vec::new(),
         custom_headers: Vec::new(),
         standard_openai_protocol: false,
+        web_search_history_compat: false,
+        local_compaction_prompt_at_end: false,
+        text_compaction: false,
+        trust_upstream_catalog_lite: false,
+        strict_responses_reasoning: false,
+        strip_image_generation_tool: false,
+        strip_responses_image_detail: false,
+        strip_responses_output_encrypted_content: false,
+        disable_tool_search: false,
+        pure_api_image_generation: false,
+        auto_review_model: String::new(),
+        multi_agent: String::new(),
+        anthropic_auth_header: String::new(),
+        anthropic_max_tokens: 0,
+        anthropic_prompt_cache: true,
+        anthropic_impersonate_claude_code: false,
+        anthropic_thinking_mode: String::new(),
+        gateway_proxy: None,
+        accounts: Vec::new(),
+        model_protocols: std::collections::BTreeMap::new(),
+        direct_only: false,
+        account_id: String::new(),
     }
+}
+
+/// 别的第三方来源（Magpie）导入成直连供应商：只有名称、地址、Key、协议，其余字段和 cc-switch 导入用同一套默认值。
+pub(crate) fn third_party_relay_profile(
+    id_base: &str,
+    name: String,
+    base_url: &str,
+    api_key: &str,
+    protocol: RelayProtocol,
+    existing_ids: &[String],
+) -> RelayProfile {
+    let provider = CcsProviderImport {
+        source_id: String::new(),
+        name: String::new(),
+        base_url: base_url.to_string(),
+        api_key: api_key.to_string(),
+        protocol,
+        config_contents: build_config_toml(base_url, api_key, protocol),
+        auth_contents: build_auth_json(api_key),
+        catalog: ImportedCatalog::default(),
+    };
+    let mut profile = relay_profile_from_ccs(&provider, existing_ids);
+    profile.id = unique_profile_id(&sanitize_id(id_base), existing_ids);
+    profile.name = name;
+    profile
 }
 
 fn import_from_ccs_value(source_id: &str, name: &str, config: &Value) -> Option<CcsProviderImport> {
@@ -193,6 +481,7 @@ fn import_from_ccs_value(source_id: &str, name: &str, config: &Value) -> Option<
         protocol,
         config_contents,
         auth_contents,
+        catalog: import_catalog(config, protocol),
     })
 }
 
@@ -237,6 +526,11 @@ fn extract_protocol(config: &Value) -> RelayProtocol {
     if let Some(api_format) = string_at(config, &["api_format", "apiFormat"]) {
         if is_chat_protocol(&api_format) {
             return RelayProtocol::ChatCompletions;
+        }
+        // 导入源的 Codex 供应商允许把上游设为 Anthropic Messages，
+        // 导入时要保住协议，否则会退化成 Responses 直连并必然 404。
+        if is_anthropic_protocol(&api_format) {
+            return RelayProtocol::AnthropicMessages;
         }
     }
     if let Some(wire_api) = config
@@ -290,6 +584,17 @@ fn is_chat_protocol(value: &str) -> bool {
     matches!(
         value.trim().to_ascii_lowercase().as_str(),
         "chat" | "chat_completions" | "chat-completions" | "openai_chat" | "openai-chat"
+    )
+}
+
+fn is_anthropic_protocol(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "anthropic"
+            | "anthropic_messages"
+            | "anthropic-messages"
+            | "claude"
+            | "claude_messages"
     )
 }
 
@@ -351,7 +656,28 @@ fn build_auth_json(api_key: &str) -> String {
 }
 
 fn toml_string(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            c if c.is_control() => {
+                let code = c as u32;
+                if code <= 0xFFFF {
+                    out.push_str(&format!("\\u{code:04X}"));
+                } else {
+                    out.push_str(&format!("\\U{code:08X}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn ccs_import_key(name: &str, base_url: &str) -> String {
@@ -400,12 +726,19 @@ fn unique_profile_id(base: &str, existing_ids: &[String]) -> String {
     }
 }
 
-fn home_dir() -> PathBuf {
-    directories::BaseDirs::new()
+fn home_dir() -> Option<PathBuf> {
+    crate::user_dirs::BaseDirs::new()
         .map(|dirs| dirs.home_dir().to_path_buf())
-        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."))
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
 }
 
 #[cfg(test)]
@@ -463,6 +796,40 @@ mod tests {
         assert_eq!(providers[0].base_url, "https://example.com/v1");
         assert_eq!(providers[0].api_key, "key-1");
         assert_eq!(providers[0].protocol, RelayProtocol::ChatCompletions);
+    }
+
+    #[test]
+    fn catalog_import_keeps_per_model_windows_tools_and_supported_reasoning_levels() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("cc-switch.db");
+        create_ccs_db(&db);
+        let mut config = json!({
+            "base_url": "https://upstream.test/v1",
+            "modelCatalog": {"models": [
+                {"model": "Muse", "toolMode": "code_mode_only", "contextWindow": "128k",
+                 "reasoningLevels": ["high", "junk", "low", "high"], "defaultReasoningLevel": "low",
+                 "baseInstructions": "do not copy"},
+                {"model": "other", "toolMode": "direct", "contextWindow": 200000},
+                {"model": "broken", "toolMode": "bogus", "contextWindow": -1},
+                {"model": "muse"}, {"model": "bad,slug"}, {}, null
+            ]}
+        });
+        insert_provider(&db, "one", "one", config.clone(), 1);
+        config["apiFormat"] = json!("chat");
+        insert_provider(&db, "two", "two", config, 2);
+        let providers = list_codex_providers_from_db(&db).unwrap();
+        let profile = relay_profile_from_ccs(&providers[0], &[]);
+        assert_eq!(profile.model_list, "Muse\nother\nbroken");
+        let windows: Value = serde_json::from_str(&profile.model_windows).unwrap();
+        assert_eq!(windows, json!({"Muse": "128000", "other": "200000"}));
+        let meta: Value = serde_json::from_str(&profile.model_metadata).unwrap();
+        assert_eq!(meta["muse"]["tool_mode"], "code_mode_only");
+        assert_eq!(meta["other"]["tool_mode"], "direct");
+        assert_eq!(meta["muse"]["default_reasoning_level"], "low");
+        assert_eq!(meta["muse"]["supported_reasoning_levels"][1]["effort"], "high");
+        assert!(meta.get("broken").is_none());
+        assert!(!profile.model_metadata.contains("do not copy"));
+        assert!(!relay_profile_from_ccs(&providers[1], &[]).model_metadata.contains("tool_mode"));
     }
 
     #[test]

@@ -1,8 +1,53 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rusqlite::Connection;
+use anyhow::{Context, ensure};
+use rusqlite::{Connection, OpenFlags};
+
+use crate::session_retention_guard::{metadata_is_link, validate_local_directory};
+
+/// 常规读写/探测连接的默认锁等待上限，避免 Codex 活跃写 WAL 时瞬间报 SQLITE_BUSY。
+const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// 读取已打开 SQLite 文件的稳定身份。
+/// 采集期间源文件可能被替换或轮转，路径和创建时间不足以区分，优先使用系统文件身份。
+pub fn opened_file_identity(file: &fs::File) -> std::io::Result<(u64, u64)> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe {
+            GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info)
+                .map_err(|_| std::io::Error::last_os_error())?;
+        }
+        Ok((
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        ))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        Ok((metadata.dev(), metadata.ino()))
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = file;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "opened file identity is unavailable on this platform",
+        ))
+    }
+}
 
 pub fn default_codex_home_dir() -> PathBuf {
     crate::codex_home::default_codex_home_dir()
@@ -27,7 +72,127 @@ pub fn codex_session_db_paths_from_home(home: &Path) -> Vec<PathBuf> {
     codex_session_db_paths_in_home(&sqlite_home)
 }
 
-fn codex_session_db_paths_in_home(home: &Path) -> Vec<PathBuf> {
+/// 全量探测还包括用户副本和其他配置目录，只允许修改当前会话目录中的原生库。
+pub fn retention_writable_db_paths(home: &Path) -> anyhow::Result<[PathBuf; 3]> {
+    let root = fs::canonicalize(resolve_sqlite_home_home_or_default(home))?;
+    Ok([
+        legacy_state_db_path(&root),
+        root.join("sqlite/state_5.sqlite"),
+        root.join("sqlite/codex-dev.db"),
+    ])
+}
+
+/// 保留原有 UI 发现逻辑；自动维护使用此完整、失败即退出的只读探测。
+pub fn checked_session_db_paths_from_home(home: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    validate_local_directory(home)?;
+    let mut homes = vec![home.to_path_buf()];
+    if let Some(path) = std::env::var_os("CODEX_SQLITE_HOME") {
+        let path = path.to_str().context("invalid CODEX_SQLITE_HOME")?.trim();
+        if !path.is_empty() {
+            homes.push(PathBuf::from(path));
+        }
+    }
+    let config = home.join("config.toml");
+    if let Some(metadata) = checked_metadata(&config)? {
+        ensure!(metadata.is_file(), "Codex config.toml must be a regular file");
+        let config = fs::read_to_string(config)?;
+        let config = config
+            .trim_start_matches('\u{feff}')
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|_| anyhow::anyhow!("cannot parse Codex config.toml for SQLite discovery"))?;
+        if let Some(item) = config.get("sqlite_home") {
+            homes.push(PathBuf::from(item.as_str().context("invalid sqlite_home")?));
+        }
+    }
+
+    let mut directories = std::collections::BTreeMap::new();
+    for home in homes {
+        validate_local_directory(&home)?;
+        let sqlite = home.join("sqlite");
+        if checked_metadata(&sqlite)?.is_some() {
+            validate_local_directory(&sqlite)?;
+            directories.entry(fs::canonicalize(&sqlite)?).or_insert(sqlite);
+        }
+        directories.entry(fs::canonicalize(&home)?).or_insert(home);
+    }
+
+    let mut paths = Vec::new();
+    let mut identities = std::collections::HashSet::new();
+    for directory in directories.into_values() {
+        for entry in fs::read_dir(&directory)
+            .with_context(|| format!("cannot enumerate SQLite directory {}", directory.display()))?
+        {
+            let path = entry?.path();
+            if !path
+                .extension()
+                .and_then(OsStr::to_str)
+                .is_some_and(|extension| {
+                    ["db", "sqlite", "sqlite3"]
+                        .iter()
+                        .any(|expected| extension.eq_ignore_ascii_case(expected))
+                })
+            {
+                continue;
+            }
+            let metadata = checked_metadata(&path)?.context("SQLite candidate disappeared")?;
+            ensure!(
+                metadata.is_file() && metadata.len() > 0,
+                "invalid SQLite candidate: {}",
+                path.display()
+            );
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let mut name = path.file_name().expect("candidate file name").to_os_string();
+                name.push(suffix);
+                if let Some(metadata) = checked_metadata(&path.with_file_name(name))? {
+                    ensure!(metadata.is_file(), "invalid SQLite sidecar for {}", path.display());
+                }
+            }
+            let file = fs::File::open(&path)?;
+            ensure!(
+                identities.insert(opened_file_identity(&file)?),
+                "ambiguous SQLite aliases: {}",
+                path.display()
+            );
+            let has_session_table = || -> rusqlite::Result<bool> {
+                let db = Connection::open_with_flags(
+                    &path,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+                )?;
+                db.busy_timeout(std::time::Duration::ZERO)?;
+                db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' \
+                     AND name IN ('threads', 'automation_runs', 'inbox_items'))",
+                    [],
+                    |row| row.get(0),
+                )
+            };
+            if has_session_table()
+                .with_context(|| format!("cannot probe SQLite schema {}", path.display()))?
+            {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort_unstable();
+    Ok(paths)
+}
+
+fn checked_metadata(path: &Path) -> anyhow::Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            ensure!(
+                !metadata_is_link(&metadata),
+                "linked SQLite path: {}",
+                path.display()
+            );
+            Ok(Some(metadata))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("cannot inspect {}", path.display())),
+    }
+}
+
+pub(crate) fn codex_session_db_paths_in_home(home: &Path) -> Vec<PathBuf> {
     let mut paths = codex_sqlite_dir_session_dbs(home);
     let legacy = legacy_state_db_path(home);
     if !paths.iter().any(|path| path == &legacy) {
@@ -53,11 +218,12 @@ pub fn codex_logs_db_path_from_home(home: &Path) -> PathBuf {
 }
 
 pub fn codex_sqlite_sidecar_paths(db_path: &Path) -> [PathBuf; 3] {
-    [
-        db_path.to_path_buf(),
-        PathBuf::from(format!("{}-wal", db_path.to_string_lossy())),
-        PathBuf::from(format!("{}-shm", db_path.to_string_lossy())),
-    ]
+    let sidecar = |suffix: &str| {
+        let mut os = db_path.as_os_str().to_os_string();
+        os.push(suffix);
+        PathBuf::from(os)
+    };
+    [db_path.to_path_buf(), sidecar("-wal"), sidecar("-shm")]
 }
 
 pub fn relative_to_codex_home(home: &Path, path: &Path) -> PathBuf {
@@ -68,7 +234,7 @@ fn resolve_sqlite_home_from_env() -> Option<PathBuf> {
     resolve_sqlite_home(std::env::var_os("CODEX_SQLITE_HOME"))
 }
 
-fn resolve_sqlite_home_home_or_default(home: &Path) -> PathBuf {
+pub(crate) fn resolve_sqlite_home_home_or_default(home: &Path) -> PathBuf {
     resolve_sqlite_home_from_env().unwrap_or_else(|| home.to_path_buf())
 }
 
@@ -79,6 +245,45 @@ fn resolve_sqlite_home(value: Option<OsString>) -> Option<PathBuf> {
 
 fn legacy_state_db_path(home: &Path) -> PathBuf {
     home.join("state_5.sqlite")
+}
+
+/// 全选时不能把未能探测的数据库当成空库，否则会错误报告整组读取成功。
+pub fn session_db_paths_for_selection(home: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    use anyhow::Context;
+    let home = resolve_sqlite_home_home_or_default(home);
+    let mut paths = Vec::new();
+    match fs::read_dir(home.join("sqlite")) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = entry?.path();
+                if !is_sqlite_candidate(&path) || !path.metadata()?.is_file() {
+                    continue;
+                }
+                let has_sessions = Connection::open_with_flags(
+                    &path,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .and_then(|db| {
+                    db.busy_timeout(SQLITE_BUSY_TIMEOUT)?;
+                    db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table'
+                         AND name IN ('threads', 'automation_runs', 'inbox_items'))",
+                        [],
+                        |row| row.get::<_, bool>(0),
+                    )
+                })
+                .with_context(|| format!("无法检查会话数据库 {}", path.display()))?;
+                if has_sessions {
+                    paths.push(path);
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    sort_sqlite_candidates(&mut paths);
+    paths.push(legacy_state_db_path(&home));
+    Ok(paths)
 }
 
 fn codex_sqlite_dir_session_dbs(home: &Path) -> Vec<PathBuf> {
@@ -116,6 +321,11 @@ fn codex_sqlite_dir_dbs_with_tables(home: &Path, tables: &[&str]) -> Vec<PathBuf
         .filter(|path| is_sqlite_candidate(path))
         .filter(|path| has_any_table(path, tables))
         .collect::<Vec<_>>();
+    sort_sqlite_candidates(&mut candidates);
+    candidates
+}
+
+fn sort_sqlite_candidates(candidates: &mut [PathBuf]) {
     candidates.sort_by_key(|path| {
         (
             path.file_name()
@@ -124,7 +334,6 @@ fn codex_sqlite_dir_dbs_with_tables(home: &Path, tables: &[&str]) -> Vec<PathBuf
             path.file_name().map(|name| name.to_os_string()),
         )
     });
-    candidates
 }
 
 fn is_sqlite_candidate(path: &Path) -> bool {
@@ -143,6 +352,7 @@ fn sqlite_has_table(path: &Path, table: &str) -> bool {
     else {
         return false;
     };
+    let _ = db.busy_timeout(SQLITE_BUSY_TIMEOUT);
     db.query_row(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 LIMIT 1",
         [table],
@@ -175,6 +385,74 @@ fn connection_has_column(db: &Connection, table: &str, column: &str) -> bool {
     .is_ok()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadResumeModelMetadata {
+    pub thread_id: String,
+    pub model: String,
+    pub reasoning_effort: Option<String>,
+}
+
+/// 一次只读查询取得原生恢复所用的模型设置；不读取或改写会话正文。
+pub fn thread_resume_model_metadata(
+    home: &Path,
+    thread_id: &str,
+) -> anyhow::Result<Option<ThreadResumeModelMetadata>> {
+    use rusqlite::OptionalExtension;
+    anyhow::ensure!(
+        !thread_id.is_empty() && thread_id.len() <= 128 && thread_id.trim() == thread_id,
+        "Invalid thread ID"
+    );
+    let mut snapshot = None;
+    for db_path in codex_session_db_paths_from_home(home) {
+        if !db_path.exists() {
+            continue;
+        }
+        let db = Connection::open_with_flags(
+            &db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        db.busy_timeout(SQLITE_BUSY_TIMEOUT)?;
+        if !connection_has_table(&db, "threads") {
+            continue;
+        }
+        if !connection_has_column(&db, "threads", "model")
+            || !connection_has_column(&db, "threads", "reasoning_effort")
+        {
+            let contains_thread: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM threads WHERE id = ?1)", [thread_id], |row| row.get(0),
+            )?;
+            anyhow::ensure!(!contains_thread, "Saved thread model settings are unavailable");
+            continue;
+        }
+        let row = db.query_row(
+            "SELECT model, reasoning_effort FROM threads WHERE id = ?1",
+            [thread_id],
+            |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?)),
+        ).optional()?;
+        let Some((model, reasoning_effort)) = row else {
+            continue;
+        };
+        let model = model.filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| anyhow::anyhow!("Saved thread model is missing"))?;
+        anyhow::ensure!(
+            reasoning_effort.as_ref().is_none_or(|value| !value.trim().is_empty()),
+            "Saved thread reasoning effort is invalid"
+        );
+        let current = ThreadResumeModelMetadata {
+            thread_id: thread_id.to_string(),
+            model,
+            reasoning_effort,
+        };
+        anyhow::ensure!(
+            snapshot.as_ref().is_none_or(|previous| previous == &current),
+            "Conflicting saved thread model settings"
+        );
+        snapshot = Some(current);
+    }
+    Ok(snapshot)
+}
+
 /// 读出「未归档目标模式任务」对应 thread 的持久化模型（取 updated_at 最新一条）。
 /// 用于重启后把 config.toml 的默认 model 对齐到长线目标任务实际使用的模型，
 /// 防止恢复任务静默回落到 model_list 第一条（issue #2264）。
@@ -184,12 +462,12 @@ pub fn latest_unarchived_goal_thread_model(home: &Path) -> Option<String> {
         if !db_path.exists() {
             continue;
         }
-        let Ok(db) = Connection::open_with_flags(
-            &db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        ) else {
+        let Ok(db) =
+            Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        else {
             continue;
         };
+        let _ = db.busy_timeout(SQLITE_BUSY_TIMEOUT);
         if !connection_has_table(&db, "automation_runs") || !connection_has_table(&db, "threads") {
             continue;
         }
@@ -229,6 +507,135 @@ pub fn sanitize_thread_model_suffixes(home: &Path) -> anyhow::Result<SanitizeMod
     Ok(result)
 }
 
+/// 把仍然停留在「上一次默认模型」的会话回填为新选中的默认模型（issue #2081）。
+///
+/// Codex 桌面端把每个会话的模型固化在 `threads.model`，`config.toml` 顶层的
+/// `model` 只影响新会话，所以切换供应商/模型后旧对话仍用创建时的旧模型。
+///
+/// 判据刻意收窄：只改**仍等于 `previous_model`** 的行。用户手动改过模型的会话
+/// 不会命中，因而不会被回填覆盖。
+///
+/// 调用方负责确认 Codex 已退出（sqlite 无 WAL 写锁），并在切换成功后调用；
+/// 这里不做进程探测，避免把锁等待拖进启动链路。
+pub fn backfill_thread_models_to_default(
+    home: &Path,
+    previous_model: &str,
+    new_model: &str,
+) -> anyhow::Result<usize> {
+    let previous_model = previous_model.trim();
+    let new_model = new_model.trim();
+    if previous_model.is_empty() || new_model.is_empty() || previous_model == new_model {
+        return Ok(0);
+    }
+    let mut updated = 0;
+    for db_path in codex_session_db_paths_from_home(home) {
+        if !db_path.exists() {
+            continue;
+        }
+        updated += backfill_thread_models_in_db(&db_path, previous_model, new_model)?;
+    }
+    Ok(updated)
+}
+
+/// 待迁移记录放在 codex home 下，与受管 catalog 同级；只由 Codex++ 读写。
+const PENDING_THREAD_MODEL_MIGRATION_FILE: &str = "codex-plus-pending-thread-model-migration.json";
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct PendingThreadModelMigration {
+    /// 依次经历过的旧默认模型；连续切换 A→B→C 时 A、B 两类会话都迁到 C。
+    from: Vec<String>,
+    to: String,
+}
+
+fn pending_thread_model_migration_path(home: &Path) -> PathBuf {
+    home.join(PENDING_THREAD_MODEL_MIGRATION_FILE)
+}
+
+/// 切换供应商/默认模型成功后调用：只记录「旧默认 → 新默认」，不碰 sqlite。
+///
+/// 切换时 Codex 可能仍在运行并持有 WAL 写锁，直接回填有锁冲突和覆盖用户手选的
+/// 风险（#2081 维护者结论），所以拆成延迟迁移：真正的写入留给下一次启动前
+/// [`apply_pending_thread_model_migration`]。
+pub fn record_pending_thread_model_migration(
+    home: &Path,
+    previous_model: &str,
+    new_model: &str,
+) -> anyhow::Result<()> {
+    let previous_model = previous_model.trim();
+    let new_model = new_model.trim();
+    if previous_model.is_empty() || new_model.is_empty() || previous_model == new_model {
+        return Ok(());
+    }
+    let path = pending_thread_model_migration_path(home);
+    let mut pending = fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<PendingThreadModelMigration>(&bytes).ok())
+        .unwrap_or_default();
+    if !pending.from.iter().any(|model| model == previous_model) {
+        pending.from.push(previous_model.to_string());
+    }
+    // 切回曾经的默认模型时，它不再是「旧默认」。
+    pending.from.retain(|model| model != new_model);
+    pending.to = new_model.to_string();
+    if pending.from.is_empty() {
+        let _ = fs::remove_file(&path);
+        return Ok(());
+    }
+    crate::settings::atomic_write(&path, &serde_json::to_vec_pretty(&pending)?)?;
+    Ok(())
+}
+
+/// 只读待迁移记录的目标模型，不消费文件。启动链路在消费记录之前用它判断
+/// 「live 默认模型是不是用户刚明确切换过去的」（issue #3441）：是的话不得
+/// 再用目标任务模型把 live 根 model 拉回去。
+pub fn peek_pending_thread_model_migration_to(home: &Path) -> Option<String> {
+    let path = pending_thread_model_migration_path(home);
+    let bytes = fs::read(&path).ok()?;
+    let pending = serde_json::from_slice::<PendingThreadModelMigration>(&bytes).ok()?;
+    let to = pending.to.trim().to_string();
+    (!to.is_empty()).then_some(to)
+}
+
+/// 启动 Codex 之前消费待迁移记录。`enabled` 为 false 时只丢弃记录，
+/// 避免用户之后打开开关时把很早以前的切换翻出来执行。返回回填的会话数。
+pub fn apply_pending_thread_model_migration(home: &Path, enabled: bool) -> anyhow::Result<usize> {
+    let path = pending_thread_model_migration_path(home);
+    let Ok(bytes) = fs::read(&path) else {
+        return Ok(0);
+    };
+    let pending = serde_json::from_slice::<PendingThreadModelMigration>(&bytes);
+    let mut updated = 0;
+    if let (true, Ok(pending)) = (enabled, &pending) {
+        for previous_model in &pending.from {
+            updated += backfill_thread_models_to_default(home, previous_model, &pending.to)?;
+        }
+    }
+    // 回填失败时上面已经返回，记录保留到下次重试；成功或关闭时清掉。
+    let _ = fs::remove_file(&path);
+    Ok(updated)
+}
+
+fn backfill_thread_models_in_db(
+    db_path: &Path,
+    previous_model: &str,
+    new_model: &str,
+) -> anyhow::Result<usize> {
+    let mut conn = Connection::open(db_path)?;
+    conn.busy_timeout(SQLITE_BUSY_TIMEOUT)?;
+    // schema 不匹配时安静跳过，与 sanitize_thread_model_suffixes_in_db 一致。
+    if !connection_has_table(&conn, "threads") || !connection_has_column(&conn, "threads", "model")
+    {
+        return Ok(0);
+    }
+    let tx = conn.transaction()?;
+    let updated = tx.execute(
+        "UPDATE threads SET model = ?1 WHERE model = ?2",
+        [new_model, previous_model],
+    )?;
+    tx.commit()?;
+    Ok(updated)
+}
+
 /// 同时清理 threads.model 与 logs_2.sqlite 中残留的带后缀模型名。
 /// 返回的 scanned/updated 只统计 threads 表的改动数量；日志清理仅作为副作用。
 pub fn sanitize_historical_model_suffixes(
@@ -249,6 +656,7 @@ pub fn sanitize_historical_model_suffixes(
 
 fn sanitize_thread_model_suffixes_in_db(db_path: &Path) -> anyhow::Result<(usize, usize)> {
     let mut conn = Connection::open(db_path)?;
+    conn.busy_timeout(SQLITE_BUSY_TIMEOUT)?;
     let tx = conn.transaction()?;
     let has_model = tx
         .query_row(
@@ -288,15 +696,26 @@ fn sanitize_thread_model_suffixes_in_db(db_path: &Path) -> anyhow::Result<(usize
     Ok((scanned, updated))
 }
 
+/// 日志清理每批处理的行数。feedback_log_body 是完整请求/响应文本，命中行总量
+/// 可达 GB 级，一次性 collect 会把整表读进内存（issue #2244 的冷启动卡顿）。
+const LOG_SANITIZE_BATCH_SIZE: i64 = 500;
+
 /// 清理 logs_2.sqlite 中 feedback_log_body 字段里包含模型后缀的日志。
 /// 这些日志只是历史记录，不会直接影响模型选择器，但清理后可避免
 /// 诊断/遥测中继续出现已废弃的带后缀模型名。
+///
+/// issue #2244：原实现对 logs 表跑无短路的全表 content 扫描
+/// （`SELECT rowid, feedback_log_body FROM logs WHERE feedback_log_body LIKE '%[%'`），
+/// 每次启动都要把命中行整段读进内存，且没有任何「上次已清理」的记忆。
+/// 现在先做一次 COUNT 预检（干净机器上通常是 0，直接返回、连事务都不开），
+/// 命中时再按 rowid 分批读、逐批写。
 fn sanitize_logs_model_suffixes(home: &Path) -> anyhow::Result<()> {
     let db_path = codex_logs_db_path_from_home(home);
     if !db_path.exists() {
         return Ok(());
     }
     let mut conn = Connection::open(&db_path)?;
+    conn.busy_timeout(SQLITE_BUSY_TIMEOUT)?;
     let has_table = conn
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'logs' LIMIT 1",
@@ -317,26 +736,53 @@ fn sanitize_logs_model_suffixes(home: &Path) -> anyhow::Result<()> {
     if !has_body {
         return Ok(());
     }
-    // 用保守模式匹配：包含 '[' 且以 ']%' 或包含 '[1M]' 等常见后缀。
-    // 这里只替换明确符合 parse_model_suffix 规则的模型名，避免误改无关日志文本。
-    let mut stmt = conn
-        .prepare("SELECT rowid, feedback_log_body FROM logs WHERE feedback_log_body LIKE '%[%'")?;
-    let rows: Vec<(i64, String)> = stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .filter_map(Result::ok)
-        .collect();
-    drop(stmt);
-
-    let tx = conn.transaction()?;
-    let mut update = tx.prepare("UPDATE logs SET feedback_log_body = ?1 WHERE rowid = ?2")?;
-    for (rowid, body) in rows {
-        let sanitized = sanitize_model_suffixes_in_text(&body);
-        if sanitized != body {
-            update.execute([&sanitized, &rowid.to_string()])?;
-        }
+    // 短路预检：收窄到数字+K/M+] 模式，跳过日志中大量的普通 JSON 数组，命中为 0 时直接返回。
+    let candidates: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM logs WHERE feedback_log_body GLOB '*[0-9][KkMm]]*'",
+        [],
+        |row| row.get(0),
+    )?;
+    if candidates == 0 {
+        return Ok(());
     }
-    drop(update);
-    tx.commit()?;
+
+    let mut cursor = i64::MIN;
+    loop {
+        // 分批：每轮只把这一批的 rowid 与 body 读进内存，避免整表驻留。
+        let mut stmt = conn.prepare(
+            "SELECT rowid, feedback_log_body FROM logs \
+             WHERE rowid > ?1 AND feedback_log_body GLOB '*[0-9][KkMm]]*' \
+             ORDER BY rowid LIMIT ?2",
+        )?;
+        let rows: Vec<(i64, String)> = stmt
+            .query_map(rusqlite::params![cursor, LOG_SANITIZE_BATCH_SIZE], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        if rows.is_empty() {
+            break;
+        }
+        let last_rowid = rows[rows.len() - 1].0;
+        // 用保守模式匹配：包含 '[' 且以 ']%' 或包含 '[1M]' 等常见后缀。
+        // 这里只替换明确符合 parse_model_suffix 规则的模型名，避免误改无关日志文本。
+        let tx = conn.transaction()?;
+        let mut update = tx.prepare("UPDATE logs SET feedback_log_body = ?1 WHERE rowid = ?2")?;
+        for (rowid, body) in rows {
+            let sanitized = sanitize_model_suffixes_in_text(&body);
+            if sanitized != body {
+                update.execute([&sanitized, &rowid.to_string()])?;
+            }
+        }
+        drop(update);
+        tx.commit()?;
+
+        if last_rowid <= cursor {
+            // 防御性终止：rowid 没前进说明查询语义与预期不符，继续会死循环。
+            break;
+        }
+        cursor = last_rowid;
+    }
     Ok(())
 }
 
@@ -566,5 +1012,63 @@ mod tests {
     fn leaves_text_without_brackets_unchanged() {
         let text = "no suffix here";
         assert_eq!(sanitize_model_suffixes_in_text(text), text);
+    }
+
+    #[test]
+    fn sidecar_paths_append_wal_and_shm_suffixes() {
+        let db = std::path::PathBuf::from("/tmp/logs_2.sqlite");
+        assert_eq!(
+            super::codex_sqlite_sidecar_paths(&db),
+            [
+                std::path::PathBuf::from("/tmp/logs_2.sqlite"),
+                std::path::PathBuf::from("/tmp/logs_2.sqlite-wal"),
+                std::path::PathBuf::from("/tmp/logs_2.sqlite-shm"),
+            ]
+        );
+    }
+
+    #[test]
+    fn sanitize_logs_glob_matches_case_insensitive_suffixes_and_skips_plain_arrays() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let logs_path = temp.path().join("logs_2.sqlite");
+        let conn = rusqlite::Connection::open(&logs_path).expect("open logs db");
+        conn.execute(
+            "CREATE TABLE logs (id INTEGER PRIMARY KEY AUTOINCREMENT, feedback_log_body TEXT)",
+            [],
+        )
+        .expect("create logs table");
+        for body in [
+            r#"model=claude-sonnet[200k]"#,
+            r#"model=glm-5[1m]"#,
+            r#"model=gpt-5[128K]"#,
+            r#"{"items":[1,2,3],"note":"[placeholder]"}"#,
+        ] {
+            conn.execute("INSERT INTO logs (feedback_log_body) VALUES (?1)", [body])
+                .expect("insert log");
+        }
+        drop(conn);
+
+        // 日志库路径受 CODEX_SQLITE_HOME 影响，和改这个变量的用例共用一把锁。
+        with_sqlite_home_env(None, || super::sanitize_logs_model_suffixes(temp.path()))
+            .expect("sanitize logs");
+
+        let conn = rusqlite::Connection::open(&logs_path).expect("reopen logs db");
+        let mut stmt = conn
+            .prepare("SELECT feedback_log_body FROM logs ORDER BY id")
+            .unwrap();
+        let bodies: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            bodies,
+            vec![
+                r#"model=claude-sonnet"#,
+                r#"model=glm-5"#,
+                r#"model=gpt-5"#,
+                r#"{"items":[1,2,3],"note":"[placeholder]"}"#,
+            ]
+        );
     }
 }

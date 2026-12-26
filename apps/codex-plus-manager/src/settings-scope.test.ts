@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { action, find, gatewayUI, nodes, text } from "./gateway-ui.test-helper.ts";
+
+test("从设置分类实际打开配置备份和外观，操作不出现在 Agent 启动参数里", () => {
+  const ui = gatewayUI();
+  const entries = ui.settingsNavEntries(true);
+  const calls: string[] = [];
+  const actions = {
+    exportSettings: () => calls.push("export"), importSettings: () => calls.push("import"),
+    setThemePreference: (theme: string) => calls.push(theme),
+  };
+  const settings = (key: string) => {
+    const { route, sections } = entries.find((item: any) => item.key === key);
+    assert.equal(ui.activeSettingsEntry(entries, route, sections), key);
+    return ui.mount(ui.GlobalSettingsScreen, { sections, form: {}, actions })();
+  };
+  const config = settings("config");
+  assert.ok(find(config, p => p.title === "配置文件路径"));
+  action(config, "导出").onClick();
+  action(config, "导入").onClick();
+  const general = settings("general");
+  find(general, p => p.ariaLabel === "界面主题").props.onChange("dark");
+  assert.deepEqual(calls, ["export", "import", "dark"]);
+  const agent = ui.mount(ui.AgentSettingsScreen, { form: { codexExtraArgs: ["--example"] }, actions })();
+  const args = (tree: any) => nodes(tree).find(n => n.props["aria-label"] === "Codex 启动参数");
+  assert.equal(args(agent)?.props.value, "--example");
+  assert.equal(args(config) ?? args(general), undefined);
+  assert.ok(!nodes(agent).some(n => ["界面主题", "配置备份与迁移", "配置文件路径"].includes(n.props.title)));
+});
+
+test("齿轮中的 Codex 分类随可用性切换，Agent 标签和全局管理互不侵入", () => {
+  const ui = gatewayUI();
+  const keys = (available: boolean): string[] => ui.settingsNavEntries(available).map((e: any) => e.key);
+  assert.ok(keys(true).includes("codex"));
+  assert.deepEqual(keys(false), keys(true).filter(key => key !== "codex"));
+  assert.ok(!keys(true).includes("computerUse"));
+  assert.equal(ui.routeTool("agentSettings"), "codex");
+  assert.equal(ui.activeSettingsEntry(ui.settingsNavEntries(true), "agentSettings", []), "codex");
+  assert.equal(ui.activeSettingsEntry(ui.settingsNavEntries(true), "settings", ["unknown"]), "general");
+  assert.ok(ui.settingsModeRoutes.has("settings") && ui.settingsModeRoutes.has("agentSettings"));
+  assert.ok(!ui.settingsModeRoutes.has("computerUse"));
+  assert.ok(ui.globalNavigationRoutes.includes("settings") && !ui.globalNavigationRoutes.includes("agentSettings"));
+  assert.ok(ui.managementNavigationRoutes.includes("computerUse"));
+  assert.deepEqual(ui.gatewayNavigationRoutes, ["hub", "gateway", "gatewayRouting"]);
+  for (const tool of ["codex", "claude", "claude-desktop", "grok"]) {
+    assert.ok(ui.agentRoutes(tool).every((id: string) => !ui.settingsModeRoutes.has(id) && !ui.globalNavigationRoutes.includes(id)), tool);
+  }
+});
+
+test("Computer Use 只在 macOS 主侧栏出现，紧跟在「工具与提示词」后面，点击能到达对应页面", () => {
+  for (const userAgent of ["Macintosh; Intel Mac OS X", "Windows NT 10.0", "X11; Linux x86_64"]) {
+    const ui = gatewayUI(undefined, { userAgent });
+    const navigated: string[] = [];
+    const tree = ui.mount(ui.AppSidebar, {
+      route: "home", activeTool: "codex", tools: [{ id: "codex", name: "Codex", switchable: true }],
+      onNavigate: (id: string) => navigated.push(id), codexRun: {}, claudeRun: {},
+    })();
+    const labels = nodes(tree).filter(n => n.props.onClick).map(n => text(n.props.children));
+    if (!userAgent.startsWith("Macintosh")) {
+      assert.ok(!labels.includes("Computer Use"), userAgent);
+      continue;
+    }
+    assert.equal(labels.indexOf("Computer Use"), labels.indexOf("工具与提示词") + 1);
+    action(tree, "Computer Use").onClick();
+    assert.deepEqual(navigated, ["computerUse"]);
+  }
+});

@@ -1,0 +1,552 @@
+/* 页面重排 · agents 组（cx-layout 骨架之外的页面专属样式）。前缀统一 `:root .shell`。 */
+
+/* ── 通用小件 ─────────────────────────────────────────────── */
+
+/* 按钮里的转圈图标（启动急救页的重启按钮在用）。 */
+:root .shell .cx-dash-spin {
+  animation: spin 1s linear infinite;
+}
+
+/* ── 内置增强（EnhanceScreen） ─────────────────────────────── */
+
+:root .shell .cx-enhance-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+:root .shell .cx-enhance-body > * {
+  flex: none;
+}
+
+/* 卡片里一行一项：标题 + 小标签、两行内的说明，右侧开关。 */
+:root .shell .cx-feature-card .feature-toggle {
+  gap: 24px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:root .shell .cx-feature-card .feature-toggle + .feature-toggle {
+  border-top: 1px solid hsl(var(--cx-row-divider));
+}
+
+/* 顶部说明和下面的卡片同一种外形，不再描边。 */
+:root .shell .cx-enhance-body .cx-enhance-moved {
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+}
+
+:root .shell .cx-feature-card .feature-toggle strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-body);
+}
+
+:root .shell .cx-feature-card .feature-toggle small {
+  max-width: 720px;
+  margin-top: 2px;
+  font-size: var(--fs-small);
+}
+
+:root .shell .cx-feature-card .feature-toggle .cx-badge {
+  height: 18px;
+  padding: 0 6px;
+  font-size: var(--fs-micro);
+}
+
+/* 打开后的子选项：同一张卡里缩进一级，细线隔开，不再套边框。 */
+
+:root .shell .cx-enhance-save {
+  display: inline-flex;
+  grid-column: 2;
+  grid-row: 1;
+  align-items: center;
+  gap: 6px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+:root .shell .cx-enhance-save > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ── 启动急救页的「皮肤」分区（EnhanceScreen：皮肤界面已移到 Codex 里，这里只留恢复默认皮肤） ── */
+
+:root .shell .enhance-skin-section .dream-skin-about {
+  margin: 8px 0 0;
+  padding: 0 4px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+/* ── 微信连接（WeixinConnectScreen） ───────────────────────── */
+
+:root .shell .weixin-connect-page.cx-page {
+  display: flex;
+  width: min(100%, var(--cx-content));
+  align-items: stretch;
+  margin-inline: auto;
+}
+
+:root .shell .weixin-connect-page.cx-page > * {
+  flex: none;
+}
+
+:root .shell .weixin-connect-page .weixin-status-panel {
+  position: static;
+  padding: 0;
+  border: 0;
+}
+
+:root .shell .weixin-connect-page .weixin-status-panel::before {
+  display: none;
+}
+
+:root .shell .weixin-connect-page .weixin-status-panel .cx-row {
+  min-height: 64px;
+}
+
+:root .shell .weixin-status-detail {
+  display: flex;
+  min-width: 0;
+  gap: 4px 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root .shell .weixin-status-detail > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root .shell .weixin-status-detail > span:first-child {
+  flex: 0 1 auto;
+}
+
+:root .shell .weixin-status-detail code {
+  font-size: var(--fs-small);
+}
+
+:root .shell .weixin-status-detail b {
+  color: hsl(var(--foreground));
+  font-weight: 500;
+}
+
+:root .shell .weixin-autosave .settings-autosave {
+  margin: 0;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+/* 设置卡：SettingRow 行，左标题 + 说明，右控件。 */
+:root .shell .weixin-settings-card > .setting-row {
+  padding-inline: 14px;
+}
+
+:root .shell .weixin-settings-card .setting-row {
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 460px);
+}
+
+:root .shell .weixin-settings-card .setting-row-control > * {
+  width: 100%;
+}
+
+:root .shell .weixin-settings-card .setting-row-control input {
+  height: var(--control-h);
+}
+
+:root .shell .weixin-connect-page .weixin-path-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root .shell .weixin-connect-page .weixin-path-row > :first-child {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+:root .shell .weixin-connect-page .weixin-path-row > button {
+  width: auto;
+  height: auto;
+  flex: none;
+}
+
+:root .shell .weixin-connect-page .weixin-path-row > .cx-icon-button {
+  width: 28px;
+  height: 28px;
+}
+
+/* 模型一行：模型下拉占满，推理强度固定宽度跟在后面，最后是刷新。 */
+:root .shell .weixin-connect-page .weixin-model-row > .weixin-select {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+:root .shell .weixin-connect-page .weixin-model-row > .weixin-effort-select {
+  width: 132px;
+  flex: none;
+}
+
+:root .shell .weixin-connect-page [aria-invalid="true"] .app-select-trigger {
+  border-color: hsl(var(--status-error) / 0.6);
+}
+
+/* 扫码：二维码在左，链接与两个按钮在右；窄屏下自动折行。 */
+:root .shell .weixin-qr-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 18px;
+  padding: 16px;
+}
+
+:root .shell .weixin-qr-card .weixin-qr-image {
+  width: 180px;
+  flex: none;
+  margin: 0;
+}
+
+:root .shell .weixin-qr-side {
+  display: flex;
+  min-width: min(240px, 100%);
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 10px;
+}
+
+:root .shell .weixin-qr-side > p {
+  margin: 0;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+:root .shell .weixin-qr-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* 高级：默认收起的一节。 */
+:root .shell .weixin-advanced > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 4px 8px;
+  color: hsl(var(--foreground) / 0.92);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+
+:root .shell .weixin-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+:root .shell .weixin-advanced > summary::before {
+  content: "›";
+  display: inline-block;
+  color: hsl(var(--muted-foreground));
+  transition: transform 140ms ease;
+}
+
+:root .shell .weixin-advanced[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+:root .shell .weixin-advanced > summary small {
+  overflow: hidden;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root .shell .weixin-settings-card .setting-row-control > button {
+  width: auto;
+  margin-left: auto;
+}
+
+/* 开关也是 button：上面的 width: auto 会把它压成只剩圆点（18px），这里还原开关自己的宽度。 */
+:root .shell .weixin-settings-card .setting-row-control > .gw-switch {
+  width: 32px;
+}
+
+@media (max-width: 760px) {
+  :root .shell .weixin-settings-card .setting-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  :root .shell .weixin-connect-page .weixin-model-row {
+    flex-wrap: wrap;
+  }
+
+  :root .shell .weixin-connect-page .weixin-model-row > .weixin-select {
+    flex: 1 1 180px;
+  }
+}
+
+/* ── 多开（CodexMultiLaunchScreen） ────────────────────────── */
+
+:root .shell .multi-launch-page.cx-page > * {
+  flex: none;
+}
+
+:root .shell .multi-launch-main-icon {
+  width: 16px;
+  height: 16px;
+}
+
+:root .shell .multi-launch-page .multi-launch-instance + .multi-launch-instance,
+:root .shell .multi-launch-page .multi-launch-card + .multi-launch-card {
+  border-top: 1px solid hsl(var(--cx-row-divider));
+}
+
+:root .shell .multi-launch-page .multi-launch-initial {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  background: hsl(var(--accent));
+  color: hsl(var(--foreground) / 0.85);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+
+:root .shell .multi-launch-page [data-failed="true"] {
+  color: hsl(var(--status-error));
+}
+
+:root .shell .multi-launch-page .multi-launch-hint-icon {
+  width: 14px;
+  height: 14px;
+}
+
+:root .shell .multi-launch-page .relay-profile-list {
+  display: block;
+  gap: 0;
+}
+
+/* ── Claude 增强（ClaudeLocalizationScreen） ───────────────── */
+
+:root .shell .claude-localization-page.cx-page {
+  display: flex;
+  max-width: none;
+  align-items: stretch;
+}
+
+:root .shell .claude-localization-page.cx-page > * {
+  flex: none;
+}
+
+:root .shell .claude-localization-page .claude-l10n-hero {
+  padding: 0;
+  border: 0;
+  background: hsl(var(--card));
+}
+
+:root .shell .claude-localization-page .claude-l10n-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+}
+
+:root .shell .claude-local-settings {
+  display: grid;
+  gap: 12px;
+}
+
+/* 设置页签：下划线页签（.tp-tabs），每页一组卡片。没选中的页签面板只是藏起来。 */
+:root .shell .claude-local-panel {
+  display: grid;
+  gap: 12px;
+}
+
+:root .shell .claude-local-panel[hidden] {
+  display: none;
+}
+
+:root .shell .claude-local-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: hsl(var(--status-warning));
+}
+
+:root .shell .claude-local-advanced {
+  border-top: 1px solid hsl(var(--cx-row-divider));
+}
+
+:root .shell .claude-local-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 4px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--fs-body);
+  font-weight: 500;
+}
+
+:root .shell .claude-local-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+:root .shell .claude-local-advanced[open] > summary > svg {
+  transform: rotate(90deg);
+}
+
+:root .shell .claude-local-advanced-body {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+:root .shell .claude-localization-page > .claude-l10n-hint {
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+}
+
+/* 补丁 Desktop 页：副本块变成整页主体，去掉折叠块那条分隔线。 */
+:root .shell .claude-local-advanced-page {
+  border-top: 0;
+}
+
+:root .shell .claude-localization-page .claude-l10n-progress {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--cx-radius);
+  background: hsl(var(--card));
+}
+
+:root .shell .claude-localization-page .claude-l10n-progress-pct {
+  color: hsl(var(--foreground));
+}
+
+:root .shell .claude-localization-page .claude-l10n-progress-fill {
+  background: hsl(var(--foreground) / 0.7);
+}
+
+:root .shell .claude-localization-page .claude-l10n-warning {
+  font-weight: 500;
+}
+
+:root .shell .claude-l10n-section-note {
+  overflow: hidden;
+  max-width: 520px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 增强开关：一张卡里一行一项（原来是三列小卡）。 */
+:root .shell .claude-localization-page .claude-l10n-feature-grid {
+  display: block;
+  padding: 0;
+}
+
+:root .shell .claude-localization-page .claude-l10n-feature-grid > .switch-row,
+:root .shell .claude-localization-page .claude-l10n-feature-grid > .claude-local-feature-item > .switch-row {
+  height: auto;
+  align-items: center;
+  margin: 0;
+  padding: 13px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+:root .shell .claude-localization-page .claude-l10n-feature-grid > * + .switch-row,
+:root .shell .claude-localization-page .claude-l10n-feature-grid > * + .claude-local-feature-item {
+  border-top: 1px solid hsl(var(--cx-row-divider));
+}
+
+:root .shell .claude-localization-page .claude-l10n-feature-grid > .switch-row strong,
+:root .shell .claude-localization-page .claude-l10n-feature-grid > .claude-local-feature-item > .switch-row strong {
+  font-size: var(--fs-body);
+  font-weight: 500;
+}
+
+:root .shell .claude-localization-page .claude-l10n-feature-grid > .switch-row small,
+:root .shell .claude-localization-page .claude-l10n-feature-grid > .claude-local-feature-item > .switch-row small {
+  display: -webkit-box;
+  max-width: 720px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  margin-top: 2px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  line-height: 1.5;
+}
+
+/* Computer Use 下面那句「二选一」：缩进跟在开关下面，不再单独一块。 */
+:root .shell .claude-localization-page .claude-l10n-feature-grid > .claude-l10n-hint,
+:root .shell .claude-localization-page .claude-l10n-feature-grid > .claude-local-feature-item > .claude-l10n-hint {
+  margin: -6px 0 0;
+  padding: 0 0 12px;
+  border: 0;
+  font-size: var(--fs-small);
+  line-height: 1.55;
+}
+
+:root .shell .claude-localization-page .claude-bash-timeout-editor {
+  margin: 0 0 14px;
+  border: 0;
+  border-left: 2px solid hsl(var(--cx-row-divider));
+  border-radius: 0;
+  background: transparent;
+}
+
+:root .shell .claude-localization-page .claude-bash-timeout-editor .switch-row {
+  margin: 0;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+}
+
+/* 主 Codex 用 Codex 应用图标，不再写「主C」两个字。 */
+:root .shell .multi-launch-page .multi-launch-main-icon {
+  width: 22px;
+  height: 22px;
+  margin: 4px;
+  border-radius: var(--radius-sm);
+}
+
+/* 微信页顶部的「已自动保存 / 改动会自动保存」平时不显示，只有保存出错（role=alert）时露面，和其它页一致。 */
+:root .shell .weixin-autosave [role="status"] {
+  display: none;
+}
+
+:root .shell .remote-control-page :is(.remote-local-only, .remote-role-hint) { display: block; white-space: normal; }
+:root .shell .remote-control-page .cx-set-disclosure + .remote-pair-row { border-top: 1px solid hsl(var(--cx-row-divider)); }
+:root .shell .remote-control-page .remote-pair-row .cx-row-controls { flex: 0 0 auto; flex-wrap: wrap; gap: 8px; }
+:root .shell .remote-control-page .remote-pair-row .app-select { flex: none; width: 136px; }
+:root .shell .remote-control-page .remote-pair-button { flex: none; width: auto; min-width: max-content; white-space: nowrap; }
+:root .shell .remote-control-page .cx-set-disclosure > summary { flex-wrap: wrap; padding-block: 8px; }
+:root .shell .remote-control-page .cx-set-summary-hint { white-space: normal; }
+:root .shell .remote-control-page .cx-secondary { white-space: nowrap; flex-shrink: 0; }
+@media (max-width: 1080px) {
+  :root .shell .remote-control-page .remote-pair-row { flex-wrap: wrap; padding-block: 12px; gap: 8px; }
+  :root .shell .remote-control-page .remote-pair-row .cx-row-main { flex-basis: 100%; }
+  :root .shell .remote-control-page .remote-pair-row .cx-row-controls { max-width: 100%; }
+}

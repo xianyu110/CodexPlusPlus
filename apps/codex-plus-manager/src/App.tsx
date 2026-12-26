@@ -1,791 +1,397 @@
-import {
-  closestCenter,
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import {
-  ArrowLeft,
-  Bell,
-  CheckCircle2,
-  CircleArrowUp,
-  Copy,
-  Download,
-  Edit3,
-  GripVertical,
-  Info,
-  ExternalLink,
-  Hammer,
-  KeyRound,
-  Languages,
-  LayoutDashboard,
-  MessageCircle,
-  FileCode2,
-  Moon,
-  Network,
-  Power,
-  PowerOff,
-  Plus,
-  RefreshCw,
-  Rocket,
-  Save,
-  Settings,
-  ShieldCheck,
-  ShieldAlert,
-  Stethoscope,
-  Sun,
-  TestTube,
-  Trash2,
-  Wrench,
-  type LucideIcon,
-} from "lucide-react";
-import { ProviderPresetSelector } from "@/components/ProviderPresetSelector";
-import type { PresetPatch } from "@/components/ProviderPresetSelector";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-
-import { Badge as UiBadge } from "@/components/ui/badge";
+import { Languages, Moon, Rocket, Sun, AppWindow } from "lucide-react";
+import { loadCachedAds, saveCachedAds } from "./ads-cache";
+import { setSponsorAds } from "./sponsor-store";
+import { keepUserScriptRuntime, managerExtensionPages, managerPageOverrideConflicts, managerPageOverrides, type ManagerExtensionPage } from "./extension-manager-pages";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { mergeRotatedAuthContents, rebaseSettingsEdits } from "./settings-rebase";
+import { contextEntriesByKind } from "./context-config-text";
+import { type TrayRequest, type TrayResult } from "./tray-panel-model";
+import { AppDialogHost, appConfirm } from "./app-dialog";
+import { GatewayNavContext, getGatewayState, publishGatewayPayload, subscribeGatewayState } from "./gateway-store";
+import { CommandPalette, type PaletteCommand } from "./CommandPalette";
+import { SessionsView } from "./AgentSessions";
+import { agentModels, bindingFromDraft, connectedAgents, draftFromBinding, maskAccountName, payloadForAgent, validateDraft, type GatewayPayload, type GatewayResult } from "./gateway-model";
+import type { NativeAuthResult } from "./native-auth-model";
+import { ChatGptHistory } from "./ChatGptHistory";
+import { chatHistoryScope, switchChatHistoryScope } from "./chatgpt-history";
+import { SessionAgentTabs, type SessionTab } from "./SessionAgentTabs";
+import { UsageTabs, onOpenRequestLog, type RequestLogFocus } from "./UsageTabs";
+import { LocalServiceTabs } from "./LocalServiceTabs";
+import { agentTabGroups, pageVisibleForTool } from "./page-groups";
+import { isWindowVisible, subscribeWindowVisibility } from "./window-visibility";
+import { useStableCallbacks } from "./use-stable-callbacks";
+import { isRouteAlias, resolveRouteAlias } from "./route-aliases";
+import { CodexLaunchButton, type CodexLaunchState } from "./CodexLaunchButton";
+import { OnboardingSetup } from "./OnboardingSetup";
+import { hasCodexEnhancements } from "./onboarding-setup-model";
+import { markSetupSeen, resolveSetupAutoOpen, saveSetupState, setupAutoOpenPossible, setupCardNeeded } from "./onboarding-setup-store";
+import { AgentConfigDialog, OpenAgentConfig, type ConfigTarget } from "./AgentConfigEditor";
+import { AgentDisconnectDialog } from "./AgentDisconnectDialog";
+import { TOUR_STORAGE_KEY, TOUR_VERSION } from "./onboarding-model";
+import "./ToolPages.css";
+import { BACKEND_SETTINGS_CHANGED_EVENT } from "./settings-events";
+import { McpPage } from "./ManagementPages";
+import { useSkillInstallers } from "./SkillInstaller";
+import { ProjectSessionPage } from "./ProjectSessionPage";
+import { managerNavigationDestination, type ManagerNavigationIntent } from "./enhancement-navigation";
+import { classifyCodexExitNotice } from "./launch-status";
+import { subscribeLanguage, getLanguage, t, tf, setLanguage } from "@/i18n";
+import { configureRelayProfileEditing, createRelayProfile, syncLegacyRelayFields } from "./relay-profile-editing";
+import { toggledThemePreference } from "./theme-mode";
+import type {
+  Actions,
+  AdsResult,
+  BackendSettings,
+  ClaudeLocalStatus,
+  CommandResult,
+  DiagnosticsResult,
+  EnvConflictsResult,
+  LiveConflictResolution,
+  LogsResult,
+  NoticeAction,
+  NoticeState,
+  OverviewResult,
+  ProviderSyncPayload,
+  RelayEnvironmentResult,
+  RelayFilesResult,
+  SettingsResult,
+  Status,
+  ToolEntry,
+  WatcherResult,
+} from "./app-types";
 import {
-  mergeModelWindowRows,
-  modelWindowRowsFromProfile,
-  serializeModelWindowRows,
-  type ModelWindowRow,
-} from "./model-windows";
-import { getLanguage, t, tf, toggleLanguage } from "@/i18n";
-
-type Status = "ok" | "failed" | "not_implemented" | "not_checked" | string;
-
-type CommandResult<T> = T & {
-  status: Status;
-  message: string;
-};
-
-type PathState = {
-  status: string;
-  path: string | null;
-};
-
-type LaunchStatus = {
-  status: string;
-  message: string;
-  started_at_ms: number;
-  debug_port: number | null;
-  helper_port: number | null;
-  codex_app: string | null;
-};
-
-type OverviewResult = CommandResult<{
-  codex_app: PathState;
-  codex_version: string | null;
-  silent_shortcut: PathState;
-  management_shortcut: PathState;
-  latest_launch: LaunchStatus | null;
-  current_version: string;
-  update_status: string;
-  settings_path: string;
-  logs_path: string;
-}>;
-
-type PluginMarketplaceRepairResult = CommandResult<{
-  codexHome: string;
-  marketplaceRoot?: string | null;
-  initialized: boolean;
-  configured: boolean;
-  needsRepair: boolean;
-}>;
-
-type PluginMarketplaceStatusResult = CommandResult<{
-  codexHome: string;
-  marketplaceRoot?: string | null;
-  configRegistered: boolean;
-  needsRepair: boolean;
-}>;
-
-type RemotePluginMarketplaceResult = CommandResult<{
-  codexHome: string;
-  marketplaceRoot?: string | null;
-  configRegistered: boolean;
-  needsRepair: boolean;
-  pluginCount: number;
-  skillCount: number;
-}>;
-
-type BackendSettings = {
-  codexAppPath: string;
-  codexExtraArgs: string[];
-  providerSyncEnabled: boolean;
-  providerSyncSavedProviders: string[];
-  providerSyncManualProviders: string[];
-  providerSyncLastSelectedProvider: string;
-  relayProfilesEnabled: boolean;
-  enhancementsEnabled: boolean;
-  computerUseGuardEnabled: boolean;
-  codexAppPluginMarketplaceUnlock: boolean;
-  codexAppPluginAutoExpand: boolean;
-  codexAppModelWhitelistUnlock: boolean;
-  codexAppSessionDelete: boolean;
-  codexAppMarkdownExport: boolean;
-  codexAppPasteFix: boolean;
-  codexAppForceChineseLocale: boolean;
-  codexAppFastStartup: boolean;
-  codexAppProjectMove: boolean;
-  codexAppThreadIdBadge: boolean;
-  codexAppConversationView: boolean;
-  codexAppThreadScrollRestore: boolean;
-  codexAppZedRemoteOpen: boolean;
-  zedRemoteOpenStrategy: ZedOpenStrategy;
-  zedRemoteProjectRegistryEnabled: boolean;
-  zedRemoteSyncToZedSettings: boolean;
-  codexAppUpstreamWorktreeCreate: boolean;
-  codexAppNativeMenuPlacement: boolean;
-  codexAppNativeMenuLocalization: boolean;
-  codexAppServiceTierControls: boolean;
-  codexAppStepwiseEnabled: boolean;
-  codexAppStepwiseDirectSend: boolean;
-  codexAppStepwiseBaseUrl: string;
-  codexAppStepwiseApiKey: string;
-  codexAppStepwiseApiKeyEnv: string;
-  codexAppStepwiseModel: string;
-  codexAppStepwiseMaxItems: number;
-  codexAppStepwiseMaxInputChars: number;
-  codexAppStepwiseMaxOutputTokens: number;
-  codexAppStepwiseTimeoutMs: number;
-  codexAppImageOverlayEnabled: boolean;
-  codexAppImageOverlayPath: string;
-  codexAppImageOverlayOpacity: number;
-  codexAppImageOverlayFitMode: ImageOverlayFitMode;
-  codexGoalsEnabled: boolean;
-  launchMode: LaunchMode;
-  relayBaseUrl: string;
-  relayApiKey: string;
-  relayProfiles: RelayProfile[];
-  aggregateRelayProfiles: AggregateRelayProfile[];
-  activeAggregateRelayId: string;
-  relayCommonConfigContents: string;
-  relayContextConfigContents: string;
-  activeRelayId: string;
-  relayTestModel: string;
-};
-
-type ZedOpenStrategy = "addToFocusedWorkspace" | "reuseWindow" | "newWindow" | "default";
-type LaunchMode = "patch" | "relay";
-type ImageOverlayFitMode = "fill" | "fit" | "stretch" | "tile" | "center";
-
-export type RelayProfile = {
-  id: string;
-  name: string;
-  model: string;
-  baseUrl: string;
-  upstreamBaseUrl: string;
-  apiKey: string;
-  protocol: RelayProtocol;
-  relayMode: RelayMode;
-  officialMixApiKey: boolean;
-  hideOfficialUsageAlert?: boolean;
-  testModel: string;
-  configContents: string;
-  authContents: string;
-  useCommonConfig: boolean;
-  contextSelection: RelayContextSelection;
-  contextSelectionInitialized: boolean;
-  contextWindow: string;
-  autoCompactLimit: string;
-  modelList: string;
-  modelWindows: string;
-  modelVlm?: string;
-  vlmApiKey?: string;
-  vlmModel?: string;
-  vlmBaseUrl?: string;
-  sub2apiEnabled?: boolean;
-  sub2apiMultiplier?: string;
-  userAgent: string;
-  aggregate?: RelayAggregateConfig | null;
-};
-
-type RelayAggregateStrategy = "failover" | "conversationRoundRobin" | "requestRoundRobin" | "weightedRoundRobin";
-type RelayAggregateMember = {
-  profileId: string;
-  weight: number;
-};
-type RelayAggregateConfig = {
-  strategy: RelayAggregateStrategy;
-  members: RelayAggregateMember[];
-};
-type AggregateRelayMember = {
-  relayId: string;
-  weight: number;
-};
-type AggregateRelayProfile = {
-  id: string;
-  name: string;
-  strategy: RelayAggregateStrategy;
-  members: AggregateRelayMember[];
-};
-
-type RelayContextSelection = {
-  mcpServers: string[];
-  skills: string[];
-  plugins: string[];
-};
-
-type ContextKind = "mcp" | "skill" | "plugin";
-
-type CodexContextEntry = {
-  id: string;
-  kind: ContextKind;
-  title: string;
-  summary: string;
-  tomlBody: string;
-  enabled: boolean;
-};
-
-type CodexContextEntries = {
-  mcpServers: CodexContextEntry[];
-  skills: CodexContextEntry[];
-  plugins: CodexContextEntry[];
-};
-
-type RelayProtocol = "responses" | "chatCompletions";
-type RelayMode = "official" | "mixedApi" | "pureApi" | "aggregate";
-const PROTOCOL_PROXY_BASE_URL = "http://127.0.0.1:57321/v1";
-const CHAT_UPSTREAM_BASE_URL_KEY = "codex_plus_chat_base_url";
-const SCRIPT_MARKET_REPOSITORY_URL = "https://github.com/BigPizzaV3/CodexPlusPlusScriptMarket";
-
-const emptyContextSelection = (): RelayContextSelection => ({
-  mcpServers: [],
-  skills: [],
-  plugins: [],
-});
-
-type UserScriptInventory = {
-  enabled?: boolean;
-  scripts?: Array<{
-    key: string;
-    name: string;
-    source: string;
-    enabled: boolean;
-    status: string;
-    error: string;
-    market_id?: string;
-    version?: string;
-    installed?: boolean;
-    source_url?: string;
-    homepage?: string;
-  }>;
-};
-
-type SettingsResult = CommandResult<{
-  settings: BackendSettings;
-  settings_path: string;
-  user_scripts: UserScriptInventory;
-}>;
-
-type RelayResult = CommandResult<{
-  authenticated: boolean;
-  authSource: string;
-  accountLabel: string | null;
-  configPath: string;
-  configured: boolean;
-  requiresOpenaiAuth: boolean;
-  hasBearerToken: boolean;
-  backupPath: string | null;
-}>;
-
-type RelayPayload = Omit<RelayResult, "status" | "message">;
-
-type RelayFilesResult = CommandResult<{
-  configPath: string;
-  authPath: string;
-  configContents: string;
-  authContents: string;
-}>;
-
-type LocalSession = {
-  id: string;
-  title: string;
-  cwd: string;
-  modelProvider: string;
-  archived: boolean;
-  updatedAtMs: number | null;
-  rolloutPath: string;
-  dbPath: string;
-};
-
-type LocalSessionsResult = CommandResult<{
-  dbPath: string;
-  dbPaths: string[];
-  sessions: LocalSession[];
-}>;
-
-type ZedRemoteProject = {
-  id: string;
-  label: string;
-  hostId: string;
-  ssh: {
-    user: string;
-    host: string;
-    port: number | null;
-  };
-  path: string;
-  url: string;
-  source: "currentThread" | "codexRemoteProject" | "threadWorkspaceHint" | "sqliteThreadCwd" | "recent" | string;
-  lastOpenedAtMs: number | null;
-  isCurrent: boolean;
-};
-
-type ZedRemoteProjectsResult = CommandResult<{
-  projects: ZedRemoteProject[];
-}>;
-
-type ZedRemoteOpenResult = CommandResult<{
-  url: string;
-  strategy: ZedOpenStrategy;
-}>;
-
-type DeleteLocalSessionResult = CommandResult<{
-  status: string;
-  session_id: string;
-  message: string;
-  undo_token: string | null;
-  backup_path: string | null;
-}>;
-
-type ContextEntriesResult = CommandResult<{
-  settings: BackendSettings;
-  entries: CodexContextEntries;
-}>;
-
-type LiveContextEntriesResult = CommandResult<{
-  entries: CodexContextEntries;
-}>;
-
-type ExtractRelayCommonConfigResult = CommandResult<{
-  commonConfigContents: string;
-  profileConfigContents: string;
-}>;
-
-type RelaySwitchResult = CommandResult<{
-  settings: BackendSettings;
-  settingsPath: string;
-  user_scripts: unknown;
-  relay: RelayPayload;
-}>;
-
-type SettingsBackfillResult = CommandResult<{
-  settings: BackendSettings;
-}>;
-
-type RelayProfileTestResult = CommandResult<{
-  httpStatus: number;
-  endpoint: string;
-  responsePreview: string;
-}>;
-
-type StepwiseTestResult = CommandResult<{
-  itemCount: number;
-  error: string;
-}>;
-
-type RelayProfileModelsResult = CommandResult<{
-  models: string[];
-  endpoint: string;
-}>;
-
-type ProviderDoctorCheck = {
-  id: string;
-  title: string;
-  status: Status;
-  detail: string;
-};
-
-type ProviderDoctorResult = CommandResult<{
-  profileName: string;
-  model: string;
-  summary: string;
-  recommendation: string;
-  checks: ProviderDoctorCheck[];
-}>;
-
-type CcsProviderImport = {
-  sourceId: string;
-  name: string;
-  baseUrl: string;
-  apiKey: string;
-  protocol: RelayProtocol;
-  configContents: string;
-  authContents: string;
-};
-
-type CcsProvidersResult = CommandResult<{
-  dbPath: string;
-  providers: CcsProviderImport[];
-}>;
-
-type ProviderImportRequest = {
-  name: string;
-  baseUrl: string;
-  apiKey: string;
-  wireApi: string;
-  relayMode: string;
-  configContents: string;
-  authContents: string;
-};
-
-type PendingProviderImportResult = CommandResult<{
-  pending: ProviderImportRequest | null;
-}>;
-
-type EnvConflict = {
-  name: string;
-  source: "process" | "user" | string;
-  valuePresent: boolean;
-};
-
-type EnvConflictsResult = CommandResult<{
-  conflicts: EnvConflict[];
-}>;
-
-type RemoveEnvConflictsResult = CommandResult<{
-  removed: Array<{
-    name: string;
-    removedProcess: boolean;
-    removedUser: boolean;
-  }>;
-  backupPath: string | null;
-  remaining: EnvConflict[];
-}>;
-
-type ProviderSyncPayload = {
-  syncStatus?: string;
-  targetProvider?: string;
-  changedSessionFiles?: number;
-  skippedLockedRolloutFiles?: string[];
-  sqliteRowsUpdated?: number;
-  sqliteProviderRowsUpdated?: number;
-  sqliteUserEventRowsUpdated?: number;
-  sqliteCwdRowsUpdated?: number;
-  updatedWorkspaceRoots?: number;
-  encryptedContentWarning?: string | null;
-};
-
-type ProviderSyncTargetSource = "config" | "rollout" | "sqlite" | "manual";
-
-type ProviderSyncTargetOption = {
-  id: string;
-  sources: ProviderSyncTargetSource[];
-  isCurrentProvider: boolean;
-  isManual: boolean;
-  isSaved: boolean;
-};
-
-type ProviderSyncTargetsPayload = {
-  currentProvider: string;
-  targets: ProviderSyncTargetOption[];
-};
-
-type ProviderSyncTargetsResult = CommandResult<ProviderSyncTargetsPayload>;
-
-type ProviderSyncProgress = {
-  active: boolean;
-  percent: number;
-  message: string;
-  result: CommandResult<ProviderSyncPayload> | null;
-};
-
-type TaskProgress = {
-  active: boolean;
-  percent: number;
-  message: string;
-};
-
-type LogsResult = CommandResult<{
-  path: string;
-  text: string;
-  lines: number;
-}>;
-
-type DiagnosticsResult = CommandResult<{
-  report: string;
-}>;
-
-type WatcherResult = CommandResult<{
-  enabled: boolean;
-  disabled_flag: string;
-}>;
-
-type InstallResult = CommandResult<{
-  silent_shortcut: { installed: boolean; path: string | null };
-  management_shortcut: { installed: boolean; path: string | null };
-}>;
-
-type UpdateResult = CommandResult<{
-  currentVersion: string;
-  latestVersion?: string | null;
-  releaseSummary?: string;
-  assetName?: string | null;
-  assetUrl?: string | null;
-  updateAvailable?: boolean;
-  installedPath?: string;
-  progress?: number;
-}>;
-
-type ScriptMarketItem = {
-  id: string;
-  name: string;
-  description: string;
-  version: string;
-  author: string;
-  tags: string[];
-  homepage: string;
-  script_url: string;
-  sha256: string;
-  installed: boolean;
-  installedVersion: string;
-  updateAvailable: boolean;
-};
-
-type ScriptMarketResult = CommandResult<{
-  market: {
-    status: string;
-    message: string;
-    indexUrl: string;
-    updatedAt: string;
-    scripts: ScriptMarketItem[];
-  };
-  user_scripts: UserScriptInventory;
-}>;
-
-function providerSyncProgressMessage(result: CommandResult<ProviderSyncPayload>): string {
-  const changed = result.changedSessionFiles ?? 0;
-  const rows = result.sqliteRowsUpdated ?? 0;
-  const target = result.targetProvider || t("当前 provider");
-  const skipped = result.skippedLockedRolloutFiles?.length ?? 0;
-  const skippedText = skipped ? tf("，跳过 {0} 个占用文件", [skipped]) : "";
-  return tf("已同步到 {0}：修复 {1} 个会话文件，更新 {2} 行索引{3}。", [target, changed, rows, skippedText]);
-}
-
-const providerSyncSourceLabels: Record<ProviderSyncTargetSource, string> = {
-  config: t("配置"),
-  rollout: t("会话"),
-  sqlite: t("索引"),
-  manual: t("手动"),
-};
-
-function providerSyncTargetLabel(target: ProviderSyncTargetOption): string {
-  const labels = target.sources.map((source) => providerSyncSourceLabels[source]).filter(Boolean);
-  const current = target.isCurrentProvider ? [t("当前")] : [];
-  return [...labels, ...current].join(" / ") || t("发现");
-}
-
-function syncMarketInstalledState(current: ScriptMarketResult | null, userScripts: UserScriptInventory): ScriptMarketResult | null {
-  if (!current) return current;
-  const installed = new Map(
-    (userScripts.scripts ?? [])
-      .filter((script) => script.market_id)
-      .map((script) => [script.market_id || "", script.version || ""]),
-  );
-  return {
-    ...current,
-    user_scripts: userScripts,
-    market: {
-      ...current.market,
-      scripts: current.market.scripts.map((script) => {
-        const installedVersion = installed.get(script.id) || "";
-        return {
-          ...script,
-          installed: Boolean(installedVersion),
-          installedVersion,
-          updateAvailable: Boolean(installedVersion) && installedVersion !== script.version,
-        };
-      }),
-    },
-  };
-}
-
-type StartupResult = CommandResult<{
-  showUpdate: boolean;
-}>;
-
-type Route = "overview" | "relay" | "sessions" | "context" | "enhance" | "zedRemote" | "userScripts" | "maintenance" | "about" | "settings";
-type Theme = "dark" | "light";
-
-const routes: Array<{ id: Route; label: string; icon: LucideIcon; badge?: string }> = [
-  { id: "overview", label: t("概览"), icon: LayoutDashboard },
-  { id: "relay", label: t("供应商配置"), icon: KeyRound },
-  { id: "sessions", label: t("会话管理"), icon: MessageCircle },
-  { id: "context", label: t("工具与插件"), icon: Network },
-  { id: "enhance", label: t("Codex增强"), icon: Hammer },
-  { id: "zedRemote", label: t("Zed 远程项目"), icon: ExternalLink },
-  { id: "userScripts", label: t("脚本市场"), icon: FileCode2 },
-  { id: "maintenance", label: t("安装维护"), icon: Wrench },
-  { id: "about", label: t("关于"), icon: Info },
-  { id: "settings", label: t("设置"), icon: Settings },
-];
-
-const defaultSettings: BackendSettings = {
-  codexAppPath: "",
-  codexExtraArgs: [],
-  providerSyncEnabled: false,
-  providerSyncSavedProviders: [],
-  providerSyncManualProviders: [],
-  providerSyncLastSelectedProvider: "",
-  relayProfilesEnabled: true,
-  enhancementsEnabled: true,
-  computerUseGuardEnabled: false,
-  codexAppPluginMarketplaceUnlock: true,
-  codexAppPluginAutoExpand: true,
-  codexAppModelWhitelistUnlock: true,
-  codexAppSessionDelete: true,
-  codexAppMarkdownExport: true,
-  codexAppPasteFix: false,
-  codexAppForceChineseLocale: true,
-  codexAppFastStartup: false,
-  codexAppProjectMove: true,
-  codexAppThreadIdBadge: false,
-  codexAppConversationView: false,
-  codexAppThreadScrollRestore: true,
-  codexAppZedRemoteOpen: true,
-  zedRemoteOpenStrategy: "addToFocusedWorkspace",
-  zedRemoteProjectRegistryEnabled: true,
-  zedRemoteSyncToZedSettings: false,
-  codexAppUpstreamWorktreeCreate: true,
-  codexAppNativeMenuPlacement: true,
-  codexAppNativeMenuLocalization: true,
-  codexAppServiceTierControls: false,
-  codexAppStepwiseEnabled: false,
-  codexAppStepwiseDirectSend: false,
-  codexAppStepwiseBaseUrl: "",
-  codexAppStepwiseApiKey: "",
-  codexAppStepwiseApiKeyEnv: "CODEX_STEPWISE_API_KEY",
-  codexAppStepwiseModel: "",
-  codexAppStepwiseMaxItems: 6,
-  codexAppStepwiseMaxInputChars: 6000,
-  codexAppStepwiseMaxOutputTokens: 500,
-  codexAppStepwiseTimeoutMs: 8000,
-  codexAppImageOverlayEnabled: false,
-  codexAppImageOverlayPath: "",
-  codexAppImageOverlayOpacity: 35,
-  codexAppImageOverlayFitMode: "fit",
-  codexGoalsEnabled: false,
-  launchMode: "patch",
-  relayBaseUrl: "",
-  relayApiKey: "",
-  relayProfiles: [
-    {
-      id: "default",
-      name: t("默认中转"),
-      model: "",
-      baseUrl: "",
-      upstreamBaseUrl: "",
-      apiKey: "",
-      protocol: "responses",
-      relayMode: "official",
-      officialMixApiKey: false,
-      hideOfficialUsageAlert: false,
-      testModel: "",
-      configContents: "",
-      authContents: "",
-      useCommonConfig: true,
-      contextSelection: emptyContextSelection(),
-      contextSelectionInitialized: true,
-      contextWindow: "",
-      autoCompactLimit: "",
-      modelList: "",
-      modelWindows: "",
-      modelVlm: "",
-      userAgent: "",
-    },
-  ],
-  relayCommonConfigContents: "",
-  relayContextConfigContents: "",
-  activeRelayId: "default",
-  aggregateRelayProfiles: [],
-  activeAggregateRelayId: "",
-  relayTestModel: "gpt-5.4-mini",
-};
+  CODEX_GATEWAY_RELAY_ID,
+  claudeLocalMemo,
+  contextSelectionForAllEntries,
+  defaultSettings,
+  enhancementPlatform,
+  isSuccessStatus,
+  normalizeSettings,
+  SettingsAutoSave,
+  stringifyError,
+} from "./app-shared";
+import {
+  agentEntryRoute,
+  agentHomeRoute,
+  agentRoutes,
+  customizeRoutes,
+  expandSidebarTools,
+  gatewayNavigationRoutes,
+  gatewayRouteByTab,
+  gatewayTabByRoute,
+  globalNavigationRoutes,
+  hiddenSidebarTools,
+  isKnownRoute,
+  lastAgentRoute,
+  managementNavigationRoutes,
+  navAliasRoute,
+  navigationSections,
+  type Route,
+  routes,
+  routeSubtitle,
+  type RouteTarget,
+  routeTitle,
+  routeTool,
+  safeReturnRoute,
+  settingsModeRoutes,
+  isLocalServiceRoute,
+  type ToolId,
+  visibleActiveTool,
+} from "./routes";
+import { filterVisibleSessionAgents, filterVisibleSidebarTools, normalizeHiddenSidebarAgents, resolveVisibleSessionTab } from "./sidebar-agents";
+import { registerManagementAgents, type ManagementAgent } from "./agent-columns";
+import { HomeScreen } from "./HomeScreen";
+import { ResourceImportDialog } from "./ResourceImportDialog";
+import {
+  DreamSkinCommunityLinkDialog,
+  LiveConflictDialog,
+  NoticeDialog,
+  PendingProviderImportDialog,
+  SessionIndexCleanupDialog,
+  UpdateDialog,
+} from "./AppDialogs";
+import { LegacyRelayGatewayHint, ProxySettingsScreen, RelayScreen } from "./RelayScreen";
+import { activeSettingsEntry, AppSidebar, CustomizeTabs, settingsNavEntries } from "./AppSidebar";
+import { lazyNamed, PageFallback, preloadLazyPages } from "./lazy-page";
+import { PageErrorBoundary } from "./page-error-boundary";
+import { useLaunch } from "./use-launch";
+import { useMultiLaunch } from "./use-multi-launch";
+import { useSessionManagement } from "./use-session-management";
+import { useSessionSync } from "./use-session-sync";
+import { useExtensionActions } from "./use-extension-actions";
+import { useProviderImports } from "./use-provider-imports";
+import { useUpdates } from "./use-updates";
+import { useSettingsActions } from "./use-settings-actions";
+import { useAutoTakeover } from "./use-auto-takeover";
+import { useWeixin } from "./use-weixin";
+import { useRelayActions } from "./use-relay-actions";
+import { useContextEntries } from "./use-context-entries";
+import { useWindowTheme } from "./use-window-theme";
+import { type ToolsResult, type RemoveEnvConflictsResult, type InstallResult, type StartupResult, MANAGER_NAVIGATION_EVENT, PENDING_IMPORT_CHANGED_EVENT, FOCUS_REFRESH_MIN_INTERVAL_MS, codexRunningPollMs, sameClaudeRunState, settingsSectionsFor, contextEntriesWithLiveEntries, serializedBackendSettings, initialPreviewRoute, loadInitialRoute, initialSettingsFocus } from "./app-support";
+
+// 不常用的页面按需加载（首页、侧栏、Codex 连接 / 多开 / 会话 / MCP 等常用页仍随主界面一起加载）。
+const GatewayPage = lazyNamed(() => import("./GatewayPage"), "GatewayPage");
+const ClaudeProviders = lazyNamed(() => import("./ClaudeProviders"), "ClaudeProviders");
+const HubOverview = lazyNamed(() => import("./HubOverview"), "HubOverview");
+const SkillsPage = lazyNamed(() => import("./SkillsPage"), "SkillsPage");
+const PromptsPage = lazyNamed(() => import("./PromptsPage"), "PromptsPage");
+const ComputerUsePage = lazyNamed(() => import("./ComputerUsePage"), "ComputerUsePage");
+const AgentCollaborationPage = lazyNamed(() => import("./AgentCollaborationPage"), "AgentCollaborationPage");
+const PluginMarketScreen = lazyNamed(() => import("./PluginMarketScreen"), "PluginMarketScreen");
+const RemoteControlPage = lazyNamed(() => import("./RemoteControlPage"), "RemoteControlPage");
+const ClaudeLocalizationScreen = lazyNamed(() => import("./ClaudeDesktopPage"), "ClaudeLocalizationScreen");
+const WeixinConnectScreen = lazyNamed(() => import("./WeixinPage"), "WeixinConnectScreen");
+const UserScriptsScreen = lazyNamed(() => import("./ExtensionsPage"), "UserScriptsScreen");
+const ExtensionPublishDialog = lazyNamed(() => import("./ExtensionPublishDialog"), "ExtensionPublishDialog");
+const EnhanceScreen = lazyNamed(() => import("./ExtensionsPage"), "EnhanceScreen");
+const ExtensionManagerPanel = lazyNamed(() => import("./ExtensionManagerPanel"), "ExtensionManagerPanel");
+const GlobalSettingsScreen = lazyNamed(() => import("./SettingsScreens"), "GlobalSettingsScreen");
+const AboutScreen = lazyNamed(() => import("./SettingsScreens"), "AboutScreen");
+const AppSettingsFocus = lazyNamed(() => import("./SettingsScreens"), "AppSettingsFocus");
+const MaintenanceScreen = lazyNamed(() => import("./SettingsScreens"), "MaintenanceScreen");
+const AgentSettingsScreen = lazyNamed(() => import("./SettingsScreens"), "AgentSettingsScreen");
+const SharedServiceSettings = lazyNamed(() => import("./SettingsScreens"), "SharedServiceSettings");
+const WebSearchSettingsPanel = lazyNamed(() => import("./SettingsScreens"), "WebSearchSettingsPanel");
+const RequestRetrySettings = lazyNamed(() => import("./SettingsScreens"), "RequestRetrySettings");
+const AgentCachePanel = lazyNamed(() => import("./agent-cache"), "AgentCachePanel");
+const OnboardingTour = lazyNamed(() => import("./OnboardingTour"), "OnboardingTour");
+const RequestLogScreen = lazyNamed(() => import("./RequestLogScreen"), "RequestLogScreen");
+const CodexMultiLaunchScreen = lazyNamed(() => import("./MultiLaunchScreen"), "CodexMultiLaunchScreen");
+const RelayCommonConfigScreen = lazyNamed(() => import("./RelayEditor"), "RelayCommonConfigScreen");
+const SessionRepairPanel = lazyNamed(() => import("./SessionRepairPanel"), "SessionRepairPanel");
+const CommunityInstallDialog = lazyNamed(() => import("./CommunityExtensionsPanel"), "InstallDialog");
 
 export function App() {
-  const [theme, setTheme] = useState<Theme>(() => loadInitialTheme());
-  const [route, setRoute] = useState<Route>(() => loadInitialRoute());
-  const [notice, setNotice] = useState<{ title: string; message: string; status?: Status } | null>(null);
-  const [confirmDialog, setConfirmDialog] = useState<{
-    title: string;
-    message: string;
-    confirmText: string;
-    cancelText: string;
-    resolve: (confirmed: boolean) => void;
+  const [configTarget, setConfigTarget] = useState<ConfigTarget | null>(null);
+  const language = useSyncExternalStore(subscribeLanguage, getLanguage, getLanguage);
+  const [route, setRouteState] = useState<Route>(() => loadInitialRoute());
+  // 启动后空闲时把按需加载的页面代码预先读进来：第一次切到这些页面也不用等（见 lazy-page.tsx）。
+  useEffect(() => preloadLazyPages(), []);
+  // 轮询、事件回调里读当前页用（闭包里的 route 可能是旧的）。
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  /** 合并后的「设置」页里要滚到的分组（原来跳「关于」的地方滚到版本与更新、日志）。 */
+  const [settingsFocus, setSettingsFocus] = useState<string | null>(() => initialSettingsFocus());
+  /** 设置模式里整体设置页当前显示的卡片（一个分类一页）；深链到某张卡片时换到它所在的分类。 */
+  const [settingsSections, setSettingsSections] = useState<string[]>(() => settingsSectionsFor(initialSettingsFocus() ?? "app-settings-general"));
+  /** 从旧的「旧版代理设置」入口进来：「连接与供应商」页直接展开「高级」。 */
+  const [relayAdvancedOpen, setRelayAdvancedOpen] = useState(() => initialPreviewRoute() === "relayEnvironment");
+  const [relayCommonOpen, setRelayCommonOpen] = useState(false);
+  /** 通用配置页有没保存的修改：侧栏切页离开前先确认，不悄悄丢掉草稿。 */
+  const relayCommonDirty = useRef(false);
+  const setRoute = useCallback((next: Route) => {
+    const leave = () => {
+      relayCommonDirty.current = false;
+      setRelayCommonOpen(false);
+      setRouteState(next);
+    };
+    if (!relayCommonDirty.current) {
+      leave();
+      return;
+    }
+    void appConfirm(t("有未保存的修改，确定放弃吗？"), { title: t("放弃修改"), confirmText: t("放弃"), danger: true })
+      .then(discard => { if (discard) leave(); });
+  }, []);
+  /** 进设置模式前停的页面：侧栏「返回」回到这里。 */
+  const lastMainRoute = useRef<Route>("home");
+  const [notice, setNotice] = useState<NoticeState | null>(null);
+  const [liveConflictDialog, setLiveConflictDialog] = useState<{
+    profileName: string;
+    resolve: (choice: LiveConflictResolution | null) => void;
   } | null>(null);
   const [overview, setOverview] = useState<OverviewResult | null>(null);
-  const [settings, setSettings] = useState<SettingsResult | null>(null);
-  const [relay, setRelay] = useState<RelayResult | null>(null);
+  const [settings, setSettingsWithRuntime] = useState<SettingsResult | null>(null);
+  const historyScope = chatHistoryScope(settings?.settings);
+  useLayoutEffect(() => switchChatHistoryScope(historyScope), [historyScope]);
+  // 只有 refresh_user_script_inventory / reload_user_scripts 的返回值问过 Codex 页面、带各拓展的运行状态，
+  // 它们用 setSettingsWithRuntime 整份替换。其余命令（保存设置、切「下次启动跳过拓展」、保存拓展配置、
+  // 外部改设置后重新读取……）返回的 user_scripts 只扫了磁盘，启用的拓展一律是兜底的 not_loaded：
+  // 直接替换会把本地列表里的「已加载」全冲成「未加载」，所以默认的 setSettings 沿用上一份清单的运行状态。
+  const setSettings = useCallback((next: SetStateAction<SettingsResult | null>) => {
+    setSettingsWithRuntime((current) => {
+      const value = typeof next === "function" ? next(current) : next;
+      if (!value || !current || value.user_scripts === current.user_scripts) return value;
+      const userScripts = keepUserScriptRuntime(current.user_scripts, value.user_scripts);
+      return userScripts === value.user_scripts ? value : { ...value, user_scripts: userScripts };
+    });
+  }, []);
+  const [legacyDisconnectOpen, setLegacyDisconnectOpen] = useState(false);
+  const [disconnectBusy, setDisconnectBusy] = useState(false);
+  /** 断开本地服务成功后要切到的直连供应商：经本地服务时在列表里点了某个直连供应商的「使用」。 */
+  const legacyDisconnectThen = useRef<string | null>(null);
+  const [imageSettingsRequested, setImageSettingsRequested] = useState(false);
+  const [addDirectProviderRequested, setAddDirectProviderRequested] = useState(false);
+  /** 从 Claude「供应商」点「在 Codex 里编辑」跳过来时，打开对应的直连供应商编辑页。 */
+  const [editCodexRelayId, setEditCodexRelayId] = useState<string | null>(null);
+  // 外部改设置时要拿「上次读到的设置」与当前编辑比对，监听回调里读这个 ref 拿最新值。
+  const settingsRef = useRef<SettingsResult | null>(null);
+  settingsRef.current = settings;
   const [relayFiles, setRelayFiles] = useState<RelayFilesResult | null>(null);
   const [envConflicts, setEnvConflicts] = useState<EnvConflictsResult | null>(null);
-  const [ccsProviders, setCcsProviders] = useState<CcsProvidersResult | null>(null);
-  const [pendingProviderImport, setPendingProviderImport] = useState<ProviderImportRequest | null>(null);
-  const [localSessions, setLocalSessions] = useState<LocalSessionsResult | null>(null);
-  const [zedRemoteProjects, setZedRemoteProjects] = useState<ZedRemoteProjectsResult | null>(null);
-  const [liveContextEntries, setLiveContextEntries] = useState<CodexContextEntries | null>(null);
+  const [relayEnvironment, setRelayEnvironment] = useState<RelayEnvironmentResult | null>(null);
   const [logs, setLogs] = useState<LogsResult | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsResult | null>(null);
   const [watcher, setWatcher] = useState<WatcherResult | null>(null);
-  const [update, setUpdate] = useState<UpdateResult | null>(null);
-  const [updateInstallProgress, setUpdateInstallProgress] = useState<TaskProgress>({
-    active: false,
-    percent: 0,
-    message: t("尚未运行安装包更新。"),
-  });
-  const [scriptMarket, setScriptMarket] = useState<ScriptMarketResult | null>(null);
-  const [launchForm, setLaunchForm] = useState({
-    appPath: "",
-    debugPort: "9229",
-    helperPort: "57321",
-  });
-  const prevLaunchStatusRef = useRef<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  /** 正在看的拓展页面（route === "extension" 时）。 */
+  const [extensionPageKey, setExtensionPageKey] = useState<string | null>(null);
+  /** 被拓展顶替、但用户点了「查看内置页面」的路由。 */
+  const [builtinPagesShown, setBuiltinPagesShown] = useState<Set<string>>(() => new Set());
+  const [tourOpen, setTourOpen] = useState(false);
+  // 启动引导：setupOpen 表示还没做完也没关掉（侧栏有进度卡），wizardOpen 表示两步向导正开着。
+  const [setupOpen, setSetupOpen] = useState(setupCardNeeded);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  // 从设置里「重新打开引导」时换一个 key，让向导从第一步重新开始。
+  const [setupRun, setSetupRun] = useState(0);
+  // 侧栏底部给进度卡留的位置（设置模式的侧栏没有）。
+  const [setupSlot, setSetupSlot] = useState<HTMLDivElement | null>(null);
+  // 向导只在它从没出现过时自动打开，而且等设置文件读回来再决定（#2902 / #2936）：页面本地存储会丢，
+  // 设置文件里可能记着它出现过。判定期间进度卡也先不出，免得它先闪一下再被向导盖住。
+  // 由启动流程在设置读回来后判定一次（见下方启动 effect）。
+  const [setupChecking, setSetupChecking] = useState(setupAutoOpenPossible);
+  const closeSetup = (completed: boolean) => {
+    saveSetupState(completed ? "completed" : "dismissed");
+    setSetupOpen(false);
+    setWizardOpen(false);
+  };
+  const closeTour = useCallback(() => {
+    // 看完或跳过都记下来，下次不再自动弹出；设置页里可以重新打开。
+    try { window.localStorage.setItem(TOUR_STORAGE_KEY, String(TOUR_VERSION)); } catch { /* 存不了就只影响本次 */ }
+    setTourOpen(false);
+  }, []);
+  // 「会话」页默认看所有 Agent；切到 Codex 页签才是带删除 / 归档 / 修复的完整会话管理。
+  // 会话页默认看 Codex 的完整会话管理（删除、归档、移动、撤销都在这里）。
+  const [sessionTab, setSessionTab] = useState<SessionTab>("codex");
+  const [recoveryRefreshRequest, setRecoveryRefreshRequest] = useState(0);
+  /** 请求日志打开时的 Agent 过滤（从别的页面带着 Agent 跳过去时设置，用一次就清掉）。 */
+  const [requestLogAgentFilter, setRequestLogAgentFilter] = useState<"all" | "codex" | "claude" | "grok">("all");
+  const [requestLogFocus, setRequestLogFocus] = useState<RequestLogFocus>({});
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (wizardOpen || tourOpen) return;
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [wizardOpen, tourOpen]);
+  useEffect(() => {
+    if (wizardOpen || tourOpen) setPaletteOpen(false);
+  }, [wizardOpen, tourOpen]);
+  const [ads, setAds] = useState<AdsResult | null>(() => loadCachedAds());
+  const [publishExtensionId, setPublishExtensionId] = useState("");
+  const overviewRequestSequence = useRef(0);
+  const settingsRequestSeqRef = useRef(0);
+  /** 侧栏 Claude 行的启动键：本地模式状态读一次、动作完成后再读一次（读状态要查进程和钥匙串，不轮询）。 */
+  const [claudeLocalRun, setClaudeLocalRun] = useState<CommandResult<ClaudeLocalStatus> | null>(claudeLocalMemo.status);
+  const [claudeLocalRunBusy, setClaudeLocalRunBusy] = useState(false);
   const [settingsForm, setSettingsForm] = useState<BackendSettings>({ ...defaultSettings });
-  const [providerSyncProgress, setProviderSyncProgress] = useState<ProviderSyncProgress>({
-    active: false,
-    percent: 0,
-    message: t("尚未运行历史会话修复。"),
-    result: null,
-  });
-  const [pluginMarketplaceProgress, setPluginMarketplaceProgress] = useState<TaskProgress>({
-    active: false,
-    percent: 0,
-    message: t("尚未运行插件市场修复。"),
-  });
-  const [remotePluginMarketplace, setRemotePluginMarketplace] = useState<RemotePluginMarketplaceResult | null>(null);
-  const [remotePluginMarketplaceProgress, setRemotePluginMarketplaceProgress] = useState<TaskProgress>({
-    active: false,
-    percent: 0,
-    message: t("尚未检查官方远端插件缓存。"),
-  });
-  const [providerSyncTargets, setProviderSyncTargets] = useState<ProviderSyncTargetsResult | null>(null);
-  const [selectedProviderSyncTarget, setSelectedProviderSyncTarget] = useState("");
-  const [removeOwnedData, setRemoveOwnedData] = useState(false);
-  const [relaySwitching, setRelaySwitching] = useState(false);
+  // 左侧 Agent 切换栏的数据源。后端是唯一事实来源，不落 localStorage —— 多窗口
+  // 同时开着时才不会各说各话。
+  const [toolEntries, setToolEntries] = useState<ToolEntry[]>([]);
+  const [activeTool, setActiveTool] = useState<ToolId>("codex");
+  useEffect(() => {
+    if (!globalNavigationRoutes.includes(route)) lastAgentRoute.set(activeTool, route);
+  }, [route, activeTool]);
+  const savedSettingsSerialized = useMemo(
+    () => (settings ? serializedBackendSettings(settings.settings) : null),
+    [settings],
+  );
+  const settingsDirty = useMemo(
+    () => savedSettingsSerialized !== null && serializedBackendSettings(settingsForm) !== savedSettingsSerialized,
+    [savedSettingsSerialized, settingsForm],
+  );
 
-  const call = <T,>(command: string, args?: Record<string, unknown>) => invoke<T>(command, args);
+  /// 保存撞上 settings_revision_conflict（后台 token 刷新等抢先写盘）时自动恢复：
+  /// 拉最新设置，把本次提交的编辑 rebase 上去、合并外部轮换的登录 token 后重试一次；
+  /// 再次冲突或读取失败返回 null，由调用方按原逻辑抛错、保留草稿。
+  const retrySaveSettingsAfterConflict = async <T,>(
+    args: Record<string, unknown> | undefined,
+    snapshot: BackendSettings | undefined,
+  ): Promise<T | null> => {
+    const previous = settingsRef.current?.settings;
+    if (!snapshot || !previous) return null;
+    let latest: SettingsResult;
+    try {
+      latest = await invoke<SettingsResult>("load_settings");
+    } catch {
+      return null;
+    }
+    if (!latest || !isSuccessStatus(latest.status)) return null;
+    const base = normalizeSettings(previous);
+    const fresh = normalizeSettings(latest.settings);
+    const merged = mergeRotatedAuthContents(
+      rebaseSettingsEdits(normalizeSettings(snapshot), base, fresh),
+      base,
+      fresh,
+    );
+    try {
+      const retried = await invoke<T>("save_settings", {
+        ...args,
+        settings: merged,
+        expectedRevision: merged.revision || "",
+      });
+      const response = retried as { message?: string };
+      if (response?.message?.includes("settings_revision_conflict")) return null;
+      return retried;
+    } catch {
+      return null;
+    }
+  };
+
+  const call = <T,>(command: string, args?: Record<string, unknown>) => {
+    const snapshot = args?.settings as BackendSettings | undefined;
+    if ((command === "save_settings" || command === "set_active_tool") && typeof settingsRequestSeqRef !== "undefined") {
+      // 新一次保存发起后递增序号，避免先发出的旧 load_settings 响应回来把新保存的状态覆盖掉。
+      settingsRequestSeqRef.current += 1;
+    }
+    // 导入时保留预览版本，禁止冲突后用最新版本自动重试旧规则。
+    if (command === "save_settings" && snapshot?.importPreviewRevision) {
+      return invoke<T>("save_imported_settings", { settings: snapshot, expectedRevision: snapshot.importPreviewRevision });
+    }
+    return invoke<T>(command, command === "save_settings"
+      ? { ...args, expectedRevision: snapshot?.revision || "" }
+      : args).then(async (result) => {
+        const response = result as { message?: string };
+        if (command === "save_settings" && response?.message?.includes("settings_revision_conflict")) {
+          const recovered = await retrySaveSettingsAfterConflict<T>(args, snapshot);
+          if (recovered !== null) return recovered;
+          // 所有保存调用都保留当前草稿，不能把失败响应当成新表单回填。
+          throw new Error(response.message);
+        }
+        return result;
+      });
+  };
 
   const logDiagnostic = (event: string, detail: Record<string, unknown> = {}) => {
     void invoke("write_diagnostic_event", { event, detail }).catch(() => {});
   };
+
+  // 把管理器的语言选择（zh / zh-TW / en）静默同步进 settings.json，供 Codex 注入页实时跟随。
+  const syncedUiLanguageRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settings?.settings) return;
+    const saved = settings.settings.uiLanguage || "";
+    if (saved === language || syncedUiLanguageRef.current === `${settings.settings.revision || ""}:${language}`) return;
+    syncedUiLanguageRef.current = `${settings.settings.revision || ""}:${language}`;
+    void call<SettingsResult>("save_settings", {
+      settings: { ...settings.settings, uiLanguage: language },
+    }).then((result) => {
+      if (!result?.settings || !isSuccessStatus(result.status)) return;
+      setSettings(result);
+      setSettingsForm((prev) => ({
+        ...prev,
+        uiLanguage: result.settings.uiLanguage,
+        revision: result.settings.revision,
+      }));
+    }).catch(() => {});
+  }, [language, settings?.settings?.uiLanguage, settings?.settings?.revision]);
 
   const run = async <T,>(task: () => Promise<T>): Promise<T | null> => {
     try {
@@ -796,14 +402,84 @@ export function App() {
     }
   };
 
-  const refreshOverview = async (silent = false) => {
-    const result = await run(() => call<OverviewResult>("load_overview"));
+  const refreshTools = async (silent = true) => {
+    const result = await run(() => call<ToolsResult>("list_tools"));
     if (result) {
-      // 崩溃检测：进程从运行状态变为停止/失败 → 弹出通知
+      setToolEntries(expandSidebarTools((result.tools ?? []).filter((tool) => !hiddenSidebarTools.has(tool.id))));
+      setActiveTool(visibleActiveTool(result.activeTool));
+      if (!silent) showResultNotice(t("工具列表"), result, { silentSuccess: true });
+    }
+    return result;
+  };
+
+  /// 切换侧栏聚焦的工具。纯 UI 状态：写回 settings.json 的 `activeTool`，
+  /// 不触发任何供应商配置写入 —— 切工具 ≠ 切供应商。
+  /// 传了 `destination` 就在切换成功后直接落到那一页（侧栏点 Agent 或它的子页面时用）。
+  const switchTool = async (toolId: ToolId, destination?: Route) => {
+    if (toolId === activeTool) {
+      if (destination) await navigate(destination, { fromSwitch: true });
+      // 通用页面占据整个右侧，点击当前 Agent 也要能回到它的工作区。
+      else if (globalNavigationRoutes.includes(route)) await navigate(agentEntryRoute(toolId), { fromSwitch: true });
+      return;
+    }
+    const target = toolEntries.find((tool) => tool.id === toolId);
+    if (target && !target.switchable) {
+      showNotice(t("该工具暂不可切换"), tf("{0} 的供应商配置还没接入，切过去只会显示空列表。", [target.name]), "failed");
+      return;
+    }
+    const previousTool = activeTool;
+    const previousRoute = route;
+    const previousSettingsForm = settingsForm;
+    setActiveTool(toolId);
+    const next = { ...settingsForm, activeTool: toolId };
+    setSettingsForm(next);
+    // 供应商页是跟着工具走的，切工具后如果当前页不属于新工具就跳到它自己的页。
+    // 设置页也只属于 Codex，同样按这条规则跳走。
+    const currentRoute = routes.find((candidate) => candidate.id === route);
+    if (!pageVisibleForTool(currentRoute, toolId)) {
+      setRoute(agentHomeRoute[toolId] ?? "relay");
+    }
+    const result = await run(() => call<SettingsResult>("set_active_tool", { toolId }));
+    if (result && isSuccessStatus(result.status)) {
+      setSettings(result);
+      setSettingsForm(normalizeSettings(result.settings));
+      // 先保存 Agent 选择，再离开通用页；失败时保留原页面与布局。
+      if (destination) await navigate(destination, { fromSwitch: true });
+      else if (globalNavigationRoutes.includes(route)) await navigate(agentEntryRoute(toolId), { fromSwitch: true });
+    } else {
+      // 写盘失败就同时回滚侧栏与右侧路由，并提示失败原因，避免左右状态不一致（#3930）。
+      setActiveTool(previousTool);
+      setRoute(previousRoute);
+      setSettingsForm(previousSettingsForm);
+      if (result) showResultNotice(t("工具列表"), result, { silentSuccess: true });
+      void refreshSettings(true);
+    }
+  };
+
+  const refreshOverview = async (silent = false) => {
+    const requestSequence = ++overviewRequestSequence.current;
+    const result = await run(() => call<OverviewResult>("load_overview"));
+    if (result && requestSequence === overviewRequestSequence.current) {
+      // 崩溃检测：进程从运行状态变为停止/失败时区分自动更新交接、用户停止与真正崩溃（#3823）。
       const prev = prevLaunchStatusRef.current;
       const current = result.latest_launch?.status;
-      if (prev && prev === "running" && current && (current === "stopped" || current === "failed" || current === "crashed")) {
+      // 用户在侧栏点了「停止」不算意外停止。
+      const stoppedByUser = result.latest_launch?.phase === "user_stopped";
+      const exitNotice = classifyCodexExitNotice(
+        prev,
+        result.latest_launch,
+        result.runtime_health,
+        handledTerminalLaunchRef.current,
+      );
+      handledTerminalLaunchRef.current = exitNotice.nextHandledTerminalKey;
+      if (!stoppedByUser && exitNotice.kind === "unexpected_stop" && current) {
         showNotice(t("Codex 意外停止"), tf("进程状态：{0}。是否要重新启动？", [current]), "failed");
+      } else if (!stoppedByUser && exitNotice.kind === "updated_handover") {
+        showNotice(
+          t("Codex 已更新"),
+          t("检测到 Codex 已更新并切换到新进程，请重启 Codex 以恢复 Codex++ 增强接入。"),
+          "accepted",
+        );
       }
       prevLaunchStatusRef.current = current ?? null;
       setOverview(result);
@@ -811,12 +487,55 @@ export function App() {
     }
   };
 
+  // Computer Use 和 Claude 增强页的开关、「启动引导出现过」的记号由后端单独写进 settings.json：只合并这些键和版本号，
+  // 别处没保存的草稿保持不动；否则表单里的旧版本号会让之后的保存全部报冲突（#2937）。
+  // 云同步拉取等全量覆盖场景通过 detail.replace = true 通知主界面整份重置表单，避免 500ms 后自动保存把云端配置回滚。
+  useEffect(() => {
+    const sync = async (replace = false) => {
+      const seqRef = typeof settingsRequestSeqRef !== "undefined" ? settingsRequestSeqRef : null;
+      const requestSeq = seqRef ? ++seqRef.current : 0;
+      const result = await run(() => call<SettingsResult>("load_settings"));
+      if (!result || (seqRef && requestSeq !== seqRef.current)) return;
+      const fresh = normalizeSettings(result.settings) as BackendSettings & Record<string, unknown>;
+      setSettings(result);
+      if (replace) {
+        setSettingsForm(fresh);
+        setActiveTool(visibleActiveTool(fresh.activeTool));
+        return;
+      }
+      setSettingsForm((current) => {
+        const merged: Record<string, unknown> = { ...current, revision: fresh.revision };
+        for (const key of [
+          "computerUseMode", "computerUseApproval", "computerUsePip",
+          "claudeAppVoiceInput", "claudeAppLocalization", "claudeAppExtensions", "claudeAppComputerUse", "claudeAppBashTimeout", "claudeDesktopLocal",
+          // Claude 自动接管的开关也是后端单独写的（set_claude_auto_takeover）。
+          "claudeAppAutoTakeover",
+          // 「启动引导出现过」的记号也要带上：表单留着旧值，下一次整份保存会把刚记下的写回去。
+          "managerAgentFocus",
+          "nativeAuthSelection",
+        ]) merged[key] = fresh[key];
+        return merged as BackendSettings;
+      });
+    };
+    const handler = (event?: Event) => {
+      const detail = (event as CustomEvent<{ replace?: boolean }> | undefined)?.detail;
+      void sync(detail?.replace === true);
+    };
+    window.addEventListener(BACKEND_SETTINGS_CHANGED_EVENT, handler);
+    return () => window.removeEventListener(BACKEND_SETTINGS_CHANGED_EVENT, handler);
+    // 只在挂载时注册；run / call 只依赖稳定的 setter。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const refreshSettings = async (silent = false) => {
+    const requestSeq = ++settingsRequestSeqRef.current;
     const result = await run(() => call<SettingsResult>("load_settings"));
-    if (result) {
+    if (result && requestSeq === settingsRequestSeqRef.current) {
       setSettings(result);
       const normalized = normalizeSettings(result.settings);
       setSettingsForm(normalized);
+      // 侧栏聚焦的工具以后端存的为准，避免刷新后跳回 codex。
+      setActiveTool(visibleActiveTool(normalized.activeTool));
       setLaunchForm((current) => ({
         ...current,
         appPath: current.appPath || result.settings.codexAppPath || "",
@@ -825,53 +544,6 @@ export function App() {
       return normalized;
     }
     return null;
-  };
-
-  const refreshScriptMarket = async (silent = false) => {
-    const result = await run(() => call<ScriptMarketResult>("refresh_script_market"));
-    if (result) {
-      setScriptMarket(result);
-      setSettings((current) => (current ? { ...current, user_scripts: result.user_scripts } : current));
-      if (!silent || !isSuccessStatus(result.status)) showResultNotice(t("脚本市场"), result, { silentSuccess: true });
-    }
-  };
-
-  const installMarketScript = async (id: string) => {
-    const result = await run(() => call<ScriptMarketResult>("install_market_script", { id }));
-    if (result) {
-      setScriptMarket(result);
-      setSettings((current) => (current ? { ...current, user_scripts: result.user_scripts } : current));
-      showResultNotice(t("脚本市场"), result);
-    }
-  };
-
-  const setUserScriptEnabled = async (key: string, enabled: boolean) => {
-    const result = await run(() => call<SettingsResult>("set_user_script_enabled", { key, enabled }));
-    if (result) {
-      setSettings(result);
-      setScriptMarket((current) => syncMarketInstalledState(current, result.user_scripts));
-      showResultNotice(t("本地脚本"), result);
-    }
-  };
-
-  const deleteUserScript = async (key: string) => {
-    const script = settings?.user_scripts?.scripts?.find((item) => item.key === key);
-    const name = script?.name || key;
-    if (!window.confirm(tf("删除脚本“{0}”？此操作会移除本地脚本文件。", [name]))) return;
-    const result = await run(() => call<SettingsResult>("delete_user_script", { key }));
-    if (result) {
-      setSettings(result);
-      setScriptMarket((current) => syncMarketInstalledState(current, result.user_scripts));
-      showResultNotice(t("本地脚本"), result);
-    }
-  };
-
-  const refreshRelay = async (silent = false) => {
-    const result = await run(() => call<RelayResult>("relay_status"));
-    if (result) {
-      setRelay(result);
-      if (!silent) showResultNotice(t("登录状态"), result, { silentSuccess: true });
-    }
   };
 
   const refreshRelayFiles = async (silent = false) => {
@@ -892,198 +564,29 @@ export function App() {
     return result;
   };
 
+  const refreshRelayEnvironment = async (silent = false) => {
+    const result = await run(() => call<RelayEnvironmentResult>("check_relay_environment"));
+    if (result) {
+      setRelayEnvironment(result);
+      if (!silent) showResultNotice(t("中转站环境配置检测"), result, { silentSuccess: true });
+    }
+    return result;
+  };
+
   const removeEnvConflicts = async (names: string[]) => {
     const uniqueNames = Array.from(new Set(names.map((name) => name.trim()).filter(Boolean)));
     if (!uniqueNames.length) return;
-    if (!window.confirm(tf("删除这些环境变量？\n\n{0}\n\n删除前会写入备份。", [uniqueNames.join("\n")]))) return;
+    if (!(await appConfirm(tf("删除这些环境变量？\n\n{0}\n\n删除前会写入备份。", [uniqueNames.join("\n")]), { title: t("删除环境变量"), confirmText: t("删除"), danger: true }))) return;
     const result = await run(() => call<RemoveEnvConflictsResult>("remove_env_conflicts", { request: { names: uniqueNames } }));
     if (result) {
-      setEnvConflicts({
+      setEnvConflicts((current) => ({
         status: result.status,
         message: result.message,
         conflicts: result.remaining,
-      });
+        sshRemoteLoopback: current?.sshRemoteLoopback ?? null,
+      }));
       showNotice(t("环境变量清理"), result.message, result.status);
     }
-  };
-
-  const refreshCcsProviders = async (silent = false) => {
-    const result = await run(() => call<CcsProvidersResult>("load_ccs_providers"));
-    if (result) {
-      setCcsProviders(result);
-      if (!silent || !isSuccessStatus(result.status)) showResultNotice(t("cc-switch 导入"), result, { silentSuccess: true });
-    }
-    return result;
-  };
-
-  const importCcsProviders = async () => {
-    const result = await run(() => call<SettingsResult>("import_ccs_providers"));
-    if (result) {
-      setSettings(result);
-      setSettingsForm(normalizeSettings(result.settings));
-      showResultNotice(t("cc-switch 导入"), result);
-      await refreshCcsProviders(true);
-    }
-  };
-
-  const refreshPendingProviderImport = async (silent = true) => {
-    const result = await run(() => call<PendingProviderImportResult>("load_pending_provider_import"));
-    if (result) {
-      setPendingProviderImport(result.pending);
-      if (!silent && !isSuccessStatus(result.status)) showResultNotice(t("Codex++ 导入"), result, { silentSuccess: true });
-    }
-    return result;
-  };
-
-  const confirmPendingProviderImport = async () => {
-    const result = await run(() => call<SettingsResult>("confirm_pending_provider_import"));
-    if (result) {
-      setPendingProviderImport(null);
-      setSettings(result);
-      setSettingsForm(normalizeSettings(result.settings));
-      showResultNotice(t("Codex++ 导入"), result);
-      await refreshCcsProviders(true);
-    }
-  };
-
-  const dismissPendingProviderImport = async () => {
-    const result = await run(() => call<PendingProviderImportResult>("dismiss_pending_provider_import"));
-    if (result) {
-      setPendingProviderImport(null);
-      showResultNotice(t("Codex++ 导入"), result, { silentSuccess: true });
-    }
-  };
-
-  const refreshLocalSessions = async (silent = false) => {
-    const result = await run(() => call<LocalSessionsResult>("list_local_sessions"));
-    if (result) {
-      setLocalSessions(result);
-      if (!silent || !isSuccessStatus(result.status)) showResultNotice(t("会话管理"), result, { silentSuccess: true });
-    }
-    return result;
-  };
-
-  const refreshZedRemoteProjects = async (silent = false) => {
-    const result = await run(() => call<ZedRemoteProjectsResult>("list_zed_remote_projects"));
-    if (result) {
-      setZedRemoteProjects(result);
-      if (!silent || !isSuccessStatus(result.status)) showResultNotice(t("Zed 远程项目"), result, { silentSuccess: true });
-    }
-    return result;
-  };
-
-  const openZedRemoteProject = async (
-    project: ZedRemoteProject,
-    strategy: ZedOpenStrategy = settingsForm.zedRemoteOpenStrategy || "addToFocusedWorkspace",
-  ) => {
-    const result = await run(() =>
-      call<ZedRemoteOpenResult>("open_zed_remote", {
-        payload: {
-          ssh: project.ssh,
-          hostId: project.hostId,
-          path: project.path,
-          strategy,
-          remember: settingsForm.zedRemoteProjectRegistryEnabled !== false,
-        },
-      }),
-    );
-    if (result) {
-      showResultNotice(t("Zed 远程打开"), result);
-      await refreshZedRemoteProjects(true);
-    }
-  };
-
-  const forgetZedRemoteProject = async (project: ZedRemoteProject) => {
-    const result = await run(() => call<ZedRemoteProjectsResult>("forget_zed_remote_project", { id: project.id }));
-    if (result) {
-      setZedRemoteProjects(result);
-      showResultNotice(t("Zed 远程项目"), result);
-    }
-  };
-
-  const requestDeleteLocalSession = (session: LocalSession) =>
-    call<DeleteLocalSessionResult>("delete_local_session", {
-      request: { sessionId: session.id, title: session.title, dbPath: session.dbPath },
-    });
-
-  const confirmSessionDelete = (title: string, message: string) =>
-    new Promise<boolean>((resolve) => {
-      setConfirmDialog({
-        title,
-        message,
-        confirmText: t("确认删除"),
-        cancelText: t("取消"),
-        resolve,
-      });
-    });
-
-  const deleteLocalSession = async (session: LocalSession) => {
-    const title = session.title || session.id;
-    const confirmed = await confirmSessionDelete(t("删除会话"), tf("删除会话“{0}”？此操作会删除本地数据库记录和 rollout 文件，并创建备份。", [title]));
-    if (!confirmed) return;
-    const result = await run(() => requestDeleteLocalSession(session));
-    if (result) {
-      showResultNotice(t("会话删除"), result);
-      await refreshLocalSessions(true);
-    }
-  };
-
-  const deleteLocalSessions = async (sessions: LocalSession[]) => {
-    const uniqueSessions = Array.from(new Map(sessions.map((session) => [session.id, session])).values());
-    if (!uniqueSessions.length) {
-      showNotice(t("批量删除会话"), t("请先选择要删除的会话。"), "failed");
-      return;
-    }
-    const preview = uniqueSessions
-      .slice(0, 6)
-      .map((session) => `- ${truncateSessionDeletePreview(session.title || session.id)}`)
-      .join("\n");
-    const extraCount = uniqueSessions.length > 6 ? tf("\n...以及另外 {0} 个会话", [uniqueSessions.length - 6]) : "";
-    const confirmed = await confirmSessionDelete(
-      t("批量删除会话"),
-      tf("删除选中的 {0} 个会话？此操作会删除本地数据库记录和 rollout 文件，并为每个会话创建备份。\n\n{1}{2}", [uniqueSessions.length, preview, extraCount]),
-    );
-    if (!confirmed) return;
-
-    let succeeded = 0;
-    const failed: string[] = [];
-    for (const session of uniqueSessions) {
-      const result = await run(() => requestDeleteLocalSession(session));
-      if (result && isSuccessStatus(result.status)) {
-        succeeded += 1;
-      } else {
-        failed.push(session.title || session.id);
-      }
-    }
-
-    if (failed.length) {
-      showNotice(
-        t("批量删除会话"),
-        tf("已删除 {0} 个，失败 {1} 个：{2}", [succeeded, failed.length, failed.slice(0, 3).map(truncateSessionDeletePreview).join(t("、"))]),
-        succeeded ? "ok" : "failed",
-      );
-    } else {
-      showNotice(t("批量删除会话"), tf("已删除 {0} 个会话。", [succeeded]), "ok");
-    }
-    await refreshLocalSessions(true);
-  };
-
-  const refreshLiveContextEntries = async (silent = false) => {
-    const result = await run(() => call<LiveContextEntriesResult>("read_live_context_entries"));
-    if (result) {
-      setLiveContextEntries(result.entries);
-      if (!silent || !isSuccessStatus(result.status)) showResultNotice(t("工具与插件"), result, { silentSuccess: true });
-    }
-    return result;
-  };
-
-  const syncLiveContextEntries = async (next: BackendSettings, silent = false) => {
-    const result = await run(() => call<LiveContextEntriesResult>("sync_live_context_entries", { request: { settings: next } }));
-    if (result) {
-      setLiveContextEntries(result.entries);
-      if (!silent || !isSuccessStatus(result.status)) showResultNotice(t("工具与插件"), result, { silentSuccess: true });
-    }
-    return result;
   };
 
   const refreshLogs = async (silent = false) => {
@@ -1094,11 +597,31 @@ export function App() {
     }
   };
 
-  const refreshDiagnostics = async (silent = false) => {
-    const result = await run(() => call<DiagnosticsResult>("copy_diagnostics"));
+  const clearLogs = async () => {
+    const result = await run(() => call<LogsResult>("clear_logs"));
     if (result) {
+      setLogs(result);
+      showResultNotice(t("日志清理"), result, { silentSuccess: false });
+    }
+  };
+
+  const revealDiagnosticLog = async () => {
+    const result = await run(() => call<CommandResult<unknown>>("reveal_log_file", { kind: "diagnostic" }));
+    if (result) {
+      showResultNotice(t("显示诊断日志文件"), result, { silentSuccess: true });
+    }
+  };
+
+  const diagnosticsRequest = useRef(0);
+  const refreshDiagnostics = async (mode: "silent" | "normal" | "windowsCrashes" | "layout" = "normal") => {
+    const request = ++diagnosticsRequest.current;
+    const result = await run(() => call<DiagnosticsResult>("copy_diagnostics", {
+      includeWindowsCrashes: mode === "windowsCrashes",
+      includeLayout: mode === "layout",
+    }));
+    if (result && request === diagnosticsRequest.current) {
       setDiagnostics(result);
-      if (!silent) showResultNotice(t("诊断已生成"), result, { silentSuccess: true });
+      if (mode !== "silent") showResultNotice(t("诊断已生成"), result, { silentSuccess: true });
     }
   };
 
@@ -1110,191 +633,120 @@ export function App() {
     }
   };
 
-  const navigate = async (next: Route) => {
+  /** `fromSwitch`：switchTool 切完 Agent 后落页时传；那时闭包里的 activeTool 还是旧的，不能再按它判断归属。 */
+  const navigate = async (target: RouteTarget, { fromSwitch = false }: { fromSwitch?: boolean } = {}) => {
+    // 旧 id 在这里换成现在的页面：关于 → 设置并滚到版本与更新；旧版代理设置 → 「连接与供应商」并展开「高级」。
+    if (target === "about") setSettingsFocus("app-settings-update");
+    setRelayAdvancedOpen(target === "relayEnvironment");
+    // 旧的「概览」（托盘、拓展深链还可能传进来）去掉了：回到当前 Agent 上次停的页面或落脚页。
+    // 旧的「共享供应商」页也去掉了：供应商统一在各 Agent 自己的供应商页管理，旧深链按当前 Agent 导向对应页。
+    if (target === "gatewayProviders") {
+      if (activeTool === "claude-desktop") {
+        setRoute("claudeDesktopProviders");
+        await loadRouteData("claudeDesktopProviders");
+      } else if (activeTool === "claude") {
+        setRoute("claudeProviders");
+        await loadRouteData("claudeProviders");
+      } else {
+        await switchTool("codex", "relay");
+      }
+      return;
+    }
+    const next = target === "overview" ? agentEntryRoute(activeTool) : resolveRouteAlias<Route>(target);
+    // 万物皆拓展按 Agent 拆开了：从首页、引导、Codex 插件页跳过去时切到它所属的 Agent，侧栏和页签才对得上。
+    const extensionsOwner = next === "userScripts" ? "codex" : next === "claudeExtensions" ? "claude-desktop" : null;
+    if (extensionsOwner && !fromSwitch && activeTool !== extensionsOwner) {
+      await switchTool(extensionsOwner, next);
+      return;
+    }
     setRoute(next);
-    if (next === "overview") await refreshOverview(true);
-    if (next === "relay") {
-      await refreshSettings(true);
-      await refreshRelay(true);
-      await refreshRelayFiles(true);
-      await refreshEnvConflicts(true);
-      await refreshCcsProviders(true);
-    }
-    if (next === "sessions") {
-      await refreshSettings(true);
-      await refreshLocalSessions(true);
-      await refreshProviderSyncTargets(true);
-    }
-    if (next === "zedRemote") {
-      await refreshSettings(true);
-      await refreshZedRemoteProjects(true);
-    }
-    if (next === "context") {
-      await refreshSettings(true);
-      await refreshRelayFiles(true);
-      await refreshLiveContextEntries(true);
-    }
-    if (next === "settings") await refreshSettings(true);
-    if (next === "userScripts") {
-      await refreshSettings(true);
-      await refreshScriptMarket(true);
-    }
-    if (next === "about") {
-      await refreshOverview(true);
-      await refreshLogs(true);
-      await refreshDiagnostics(true);
-    }
-    if (next === "maintenance") {
-      await refreshOverview(true);
-      await refreshWatcher(true);
-    }
+    await loadRouteData(next);
   };
 
-  const launch = async () => {
-    const result = await launchCommand("launch_codex_plus");
-    if (result) {
-      showNotice(t("启动任务"), result.message, result.status);
-      await refreshOverview(true);
+  /** 进页面时读它要的数据：互不依赖的一起发出，页面用不到的不读。 */
+  const loadRouteData = async (next: Route) => {
+    const loads: Promise<unknown>[] = [];
+    const needsSettings: Route[] = ["relay", "multiLaunch", "sessions", "context", "weixin", "settings", "agentSettings", "enhance", "userScripts", "claudeExtensions", "pluginMarket", "gateway", "gatewaySettings"];
+    if (needsSettings.includes(next)) loads.push(refreshSettings(true));
+    // 回到会话页时停在原来那一页。
+    const sessionsOffset = localSessionsRef.current?.offset ?? 0;
+    switch (next) {
+      case "gateway":
+      case "gatewaySettings":
+      case "settings":
+        loads.push(refreshOverview(true));
+        break;
+      case "relay":
+        // 「连接与供应商」页底部的「高级」里有环境检测。
+        loads.push(refreshRelayFiles(true), refreshEnvConflicts(true), refreshCcsProviders(true), refreshRelayEnvironment(true));
+        break;
+      case "multiLaunch":
+        loads.push(refreshRelayFiles(true), refreshMultiLaunchInstances(true));
+        break;
+      case "sessions":
+        loads.push(refreshLocalSessions(true, sessionsOffset), refreshProviderSyncTargets(true), refreshSessionIndexRepairReport());
+        break;
+      case "context":
+        loads.push(refreshRelayFiles(true), refreshLiveContextEntries(true));
+        break;
+      case "pluginMarket":
+        // 「本机配置」页签列 config.toml 里的插件条目。
+        loads.push(refreshLiveContextEntries(true));
+        break;
+      case "weixin":
+        // 微信页从最近的会话里挑，读第一页。
+        loads.push(refreshWeixinStatus(true), refreshLocalSessions(true));
+        break;
+      case "userScripts":
+      case "claudeExtensions":
+        loads.push(refreshScriptMarket(true), refreshUserScriptInventory());
+        break;
+      case "home":
+        loads.push(refreshAds(true));
+        break;
+      case "agentSettings":
+        loads.push(refreshOverview(true), refreshWatcher(true), refreshAutoTakeover(true));
+        break;
+      default:
+        break;
     }
+    await Promise.all(loads);
   };
+  // 用量统计里点一行：切到「请求」页签并按它（Agent / 供应商 / 模型）筛选。
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  useEffect(() => onOpenRequestLog((focus) => {
+    setRequestLogAgentFilter(focus.agent ?? "all");
+    setRequestLogFocus(focus);
+    void navigateRef.current("requestLog");
+  }), []);
 
-  const restart = async () => {
-    const result = await launchCommand("restart_codex_plus");
-    if (result) {
-      showNotice(t("重启 Codex++"), result.message, result.status);
-      await refreshOverview(true);
-    }
-  };
-
-  const launchCommand = async (command: "launch_codex_plus" | "restart_codex_plus") => {
-    const result = await run(() =>
-      call<CommandResult<Record<string, unknown>>>(command, {
-        request: {
-          appPath: launchForm.appPath,
-          debugPort: numberOrDefault(launchForm.debugPort, 9229),
-          helperPort: numberOrDefault(launchForm.helperPort, 57321),
-        },
-      }),
-    );
-    return result;
-  };
-
-  const repairPluginMarketplace = async () => {
-    if (pluginMarketplaceProgress.active) return;
-    setPluginMarketplaceProgress({ active: true, percent: 8, message: t("正在检查本地插件市场…") });
-    const progressTimer = window.setInterval(() => {
-      setPluginMarketplaceProgress((current) => {
-        if (!current.active) return current;
-        const nextPercent = Math.min(92, current.percent + 9);
-        const message =
-          nextPercent < 28
-            ? t("正在连接 openai/plugins…")
-            : nextPercent < 62
-              ? t("正在下载插件市场快照…")
-              : nextPercent < 84
-                ? t("正在解压并校验插件文件…")
-                : t("正在写入 Codex 配置…");
-        return { ...current, percent: nextPercent, message };
-      });
-    }, 500);
+  const [focusSearch, setFocusSearch] = useState(false);
+  const consumePendingManagerNavigation = async (): Promise<boolean> => {
     try {
-      const result = await run(() => call<PluginMarketplaceRepairResult>("repair_plugin_marketplace"));
-      if (result) {
-        setPluginMarketplaceProgress({
-          active: false,
-          percent: 100,
-          message: result.message,
-        });
-        showNotice(t("插件市场修复"), result.message, result.status);
-      } else {
-        setPluginMarketplaceProgress({
-          active: false,
-          percent: 100,
-          message: t("插件市场修复失败，请查看错误提示后重试。"),
-        });
+      const navigation = await invoke<ManagerNavigationIntent | null>("consume_pending_manager_navigation");
+      if (!navigation) return false;
+      const destination = managerNavigationDestination(navigation);
+      if (destination.publishId) setPublishExtensionId(destination.publishId);
+      if (destination.route === "gateway") setFocusSearch(true);
+      if (destination.route === "enhance" || destination.route === "pluginMarket" || destination.route === "weixin" || destination.route === "sessions" || destination.route === "multiLaunch") {
+        setActiveTool("codex");
       }
-    } finally {
-      window.clearInterval(progressTimer);
-    }
-  };
-
-  const refreshRemotePluginMarketplace = async (silent = false) => {
-    const result = await run(() => call<RemotePluginMarketplaceResult>("remote_plugin_marketplace_status"));
-    if (result) {
-      setRemotePluginMarketplace(result);
-      if (!silent) {
-        setRemotePluginMarketplaceProgress({
-          active: false,
-          percent: 100,
-          message: result.message,
-        });
+      if (destination.route === "sessions") {
+        setSessionTab("codex");
+        setRecoveryRefreshRequest(current => current + 1);
       }
-      if (!silent) showNotice(t("官方远端插件缓存"), result.message, result.status);
+      // 和侧栏点进去走同一条路：会话页的列表等数据也会读。
+      await navigate(destination.route);
+      return true;
+    } catch (error) {
+      logDiagnostic("manager.navigation_failed", { error: stringifyError(error) });
     }
-    return result;
+    return false;
   };
 
-  const repairRemotePluginMarketplace = async () => {
-    if (remotePluginMarketplaceProgress.active) return;
-    setRemotePluginMarketplaceProgress({
-      active: true,
-      percent: 18,
-      message: t("正在检查内置官方远端插件缓存…"),
-    });
-    const progressTimer = window.setInterval(() => {
-      setRemotePluginMarketplaceProgress((current) => {
-        if (!current.active) return current;
-        const nextPercent = Math.min(92, current.percent + 18);
-        const message =
-          nextPercent < 50
-            ? t("正在释放内置远端插件快照…")
-            : nextPercent < 78
-              ? t("正在注册官方远端插件市场…")
-              : t("正在刷新官方远端插件缓存状态…");
-        return { ...current, percent: nextPercent, message };
-      });
-    }, 450);
-    try {
-      const result = await run(() => call<RemotePluginMarketplaceResult>("repair_remote_plugin_marketplace"));
-      if (result) {
-        setRemotePluginMarketplace(result);
-        setRemotePluginMarketplaceProgress({
-          active: false,
-          percent: 100,
-          message: result.message,
-        });
-        showNotice(t("官方远端插件缓存"), result.message, result.status);
-      } else {
-        setRemotePluginMarketplaceProgress({
-          active: false,
-          percent: 100,
-          message: t("官方远端插件缓存修复失败，请查看错误提示后重试。"),
-        });
-      }
-    } finally {
-      window.clearInterval(progressTimer);
-    }
-  };
-
-  const installEntrypoints = async () => {
-    const result = await run(() => call<InstallResult>("install_entrypoints"));
-    if (result) {
-      showNotice(t("入口安装"), result.message, result.status);
-      await refreshOverview(true);
-    }
-  };
-
-  const uninstallEntrypoints = async () => {
-    const result = await run(() =>
-      call<InstallResult>("uninstall_entrypoints", {
-        options: { removeOwnedData },
-      }),
-    );
-    if (result) {
-      showNotice(t("入口卸载"), result.message, result.status);
-      await refreshOverview(true);
-    }
-  };
+  const consumeNavigationRef = useRef(consumePendingManagerNavigation);
+  consumeNavigationRef.current = consumePendingManagerNavigation;
 
   const repairShortcuts = async () => {
     const result = await run(() => call<InstallResult>("repair_shortcuts"));
@@ -1304,450 +756,48 @@ export function App() {
     }
   };
 
-  const watcherAction = async (command: string) => {
-    const result = await run(() => call<WatcherResult>(command));
+  const setWatcherEnabled = async (enabled: boolean) => {
+    const result = await run(() => call<WatcherResult>("set_watcher_enabled", { enabled }));
     if (result) {
       setWatcher(result);
-      showNotice(t("Watcher 操作"), result.message, result.status);
+      showNotice(t("开机打开 Codex++"), result.message, result.status);
     }
   };
 
-  const checkUpdate = async (silent = false) => {
-    const result = await run(() => call<UpdateResult>("check_update"));
+  const setWatcherStartMinimized = async (minimized: boolean) => {
+    const result = await run(() => call<WatcherResult>("set_watcher_start_minimized", { minimized }));
     if (result) {
-      setUpdate(result);
-      if (!silent || result.updateAvailable) {
-        showNotice(t("GitHub Release 检查"), result.message, result.status);
+      setWatcher(result);
+      showNotice(t("开机启动自动最小化"), result.message, result.status);
+    }
+  };
+
+  const setWatcherStartCodex = async (startCodex: boolean) => {
+    const result = await run(() => call<WatcherResult>("set_watcher_start_codex", { startCodex }));
+    if (result) {
+      setWatcher(result);
+      showNotice(t("登录时自动启动 Codex"), result.message, result.status);
+    }
+  };
+
+  const setWatcherStartCodexOnOpen = async (enabled: boolean) => {
+    const result = await run(() => call<WatcherResult>("set_watcher_start_codex_on_open", { enabled }));
+    if (result) {
+      setWatcher(result);
+      showNotice(t("打开 Codex++ 时自动启动 Codex"), result.message, result.status);
+    }
+  };
+
+  const refreshAds = async (silent = false) => {
+    const result = await run(() => call<AdsResult>("load_ads"));
+    if (result) {
+      if (isSuccessStatus(result.status)) {
+        setAds(result);
+        setSponsorAds(result);
+        saveCachedAds(result);
       }
+      if (!silent) showResultNotice(t("推荐内容"), result, { silentSuccess: true });
     }
-  };
-
-  const performUpdate = async () => {
-    if (updateInstallProgress.active) return;
-    const release =
-      update?.latestVersion && update.assetName && update.assetUrl
-        ? {
-            version: update.latestVersion,
-            url: "",
-            body: update.releaseSummary ?? "",
-            asset_name: update.assetName,
-            asset_url: update.assetUrl,
-          }
-        : null;
-    setUpdateInstallProgress({
-      active: true,
-      percent: 8,
-      message: t("正在准备安装包下载…"),
-    });
-    const progressTimer = window.setInterval(() => {
-      setUpdateInstallProgress((current) => {
-        if (!current.active) return current;
-        const nextPercent = Math.min(92, current.percent + 10);
-        const message =
-          nextPercent < 32
-            ? t("正在获取 GitHub Release 信息…")
-            : nextPercent < 72
-              ? t("正在下载安装包…")
-              : t("正在启动安装包…");
-        return { ...current, percent: nextPercent, message };
-      });
-    }, 500);
-    try {
-      const result = await run(() => call<UpdateResult>("perform_update", { release }));
-      if (result) {
-        setUpdate(result);
-        setUpdateInstallProgress({
-          active: false,
-          percent: result.progress ?? 100,
-          message: result.message,
-        });
-        showNotice(t("更新安装"), result.message, result.status);
-      } else {
-        setUpdateInstallProgress({
-          active: false,
-          percent: 100,
-          message: t("安装包更新失败，请查看错误提示后重试。"),
-        });
-      }
-    } finally {
-      window.clearInterval(progressTimer);
-    }
-  };
-
-  const saveSettings = async () => {
-    const next = normalizeSettings(settingsForm);
-    const result = await run(() => call<SettingsResult>("save_settings", { settings: next }));
-    if (result) {
-      setSettings(result);
-      setSettingsForm(normalizeSettings(result.settings));
-      showNotice(t("设置保存"), result.message, result.status);
-    }
-  };
-
-  const saveSettingsValue = async (next: BackendSettings, silent = true) => {
-    const normalized = normalizeSettings(next);
-    setSettingsForm(normalized);
-    const result = await run(() => call<SettingsResult>("save_settings", { settings: normalized }));
-    if (result) {
-      setSettings(result);
-      setSettingsForm(normalizeSettings(result.settings));
-      if (!silent || !isSuccessStatus(result.status)) showNotice(t("设置保存"), result.message, result.status);
-    }
-  };
-
-  const resetSettings = async () => {
-    const result = await run(() => call<SettingsResult>("reset_settings"));
-    if (result) {
-      setSettings(result);
-      setSettingsForm(normalizeSettings(result.settings));
-      showNotice(t("设置重置"), result.message, result.status);
-    }
-  };
-
-  const resetImageOverlaySettings = async () => {
-    const result = await run(() => call<SettingsResult>("reset_image_overlay_settings"));
-    if (result) {
-      setSettings(result);
-      setSettingsForm(normalizeSettings(result.settings));
-      showNotice(t("图片覆盖层"), result.message, result.status);
-    }
-  };
-
-  const refreshProviderSyncTargets = async (silent = false) => {
-    const result = await run(() => call<ProviderSyncTargetsResult>("load_provider_sync_targets"));
-    if (result) {
-      setProviderSyncTargets(result);
-      const targets = result.targets ?? [];
-      const saved = settingsForm.providerSyncLastSelectedProvider;
-      const preferred =
-        targets.find((target) => target.id === saved)?.id ||
-        targets.find((target) => target.isCurrentProvider)?.id ||
-        targets[0]?.id ||
-        "openai";
-      setSelectedProviderSyncTarget((current) => (targets.some((target) => target.id === current) ? current : preferred));
-      if (!silent && !isSuccessStatus(result.status)) showNotice(t("Provider 同步目标"), result.message, result.status);
-    }
-    return result;
-  };
-
-  const syncProvidersNow = async () => {
-    if (providerSyncProgress.active) return;
-    setProviderSyncProgress({
-      active: true,
-      percent: 12,
-      message: selectedProviderSyncTarget ? tf("正在同步到 {0}…", [selectedProviderSyncTarget]) : t("正在扫描历史会话与索引…"),
-      result: null,
-    });
-    const progressTimer = window.setInterval(() => {
-      setProviderSyncProgress((current) => {
-        if (!current.active) return current;
-        return {
-          ...current,
-          percent: Math.min(88, current.percent + 8),
-          message: current.percent < 40 ? t("正在检查会话 provider 标记…") : t("正在写入修复与备份…"),
-        };
-      });
-    }, 350);
-    try {
-      const targetProvider = selectedProviderSyncTarget || undefined;
-      const result = await run(() =>
-        call<CommandResult<ProviderSyncPayload>>("sync_providers_now", { targetProvider }),
-      );
-      if (result) {
-        setProviderSyncProgress({
-          active: false,
-          percent: 100,
-          message: providerSyncProgressMessage(result),
-          result,
-        });
-        if (targetProvider) {
-          const next = {
-            ...settingsForm,
-            providerSyncLastSelectedProvider: targetProvider,
-            providerSyncSavedProviders: Array.from(
-              new Set([...(settingsForm.providerSyncSavedProviders ?? []), targetProvider]),
-            ).sort(),
-          };
-          setSettingsForm(next);
-        }
-        await refreshProviderSyncTargets(true);
-        showNotice(t("历史会话修复"), result.message, result.status);
-      } else {
-        setProviderSyncProgress({
-          active: false,
-          percent: 100,
-          message: t("历史会话修复失败，请查看错误提示后重试。"),
-          result: null,
-        });
-      }
-    } finally {
-      window.clearInterval(progressTimer);
-    }
-  };
-
-  const applyRelayInjection = async (silent = false) => {
-    const settingsResult = await run(() => call<SettingsResult>("save_settings", { settings: settingsForm }));
-    if (settingsResult) {
-      setSettings(settingsResult);
-      setSettingsForm(normalizeSettings(settingsResult.settings));
-      if (!isSuccessStatus(settingsResult.status)) {
-        showNotice(t("设置保存"), settingsResult.message, settingsResult.status);
-        return false;
-      }
-    } else {
-      return false;
-    }
-    const result = await run(() => call<RelayResult>("apply_relay_injection"));
-    if (result) {
-      setRelay(result);
-      await refreshRelayFiles(true);
-      if (!silent || !isSuccessStatus(result.status)) showNotice(t("官方混入 API Key"), result.message, result.status);
-    }
-    return !!result && isSuccessStatus(result.status) && result.configured;
-  };
-
-  const saveLaunchMode = async (launchMode: LaunchMode, silent = false, baseSettings: BackendSettings = settingsForm) => {
-    const next = { ...baseSettings, launchMode };
-    setSettingsForm(next);
-    const result = await run(() => call<SettingsResult>("save_settings", { settings: next }));
-    if (result) {
-      setSettings(result);
-      setSettingsForm(normalizeSettings(result.settings));
-      if (!silent) showNotice(t("Codex增强模式"), result.message, result.status);
-    }
-    return result;
-  };
-
-  const applyPureApiInjection = async (silent = false) => {
-    const settingsResult = await run(() => call<SettingsResult>("save_settings", { settings: settingsForm }));
-    if (settingsResult) {
-      setSettings(settingsResult);
-      setSettingsForm(normalizeSettings(settingsResult.settings));
-      if (!isSuccessStatus(settingsResult.status)) {
-        showNotice(t("设置保存"), settingsResult.message, settingsResult.status);
-        return false;
-      }
-    } else {
-      return false;
-    }
-    const result = await run(() => call<RelayResult>("apply_pure_api_injection"));
-    if (result) {
-      setRelay(result);
-      await refreshRelayFiles(true);
-      if (!silent || !isSuccessStatus(result.status)) showNotice(t("纯 API 模式"), result.message, result.status);
-    }
-    return !!result && isSuccessStatus(result.status) && result.configured;
-  };
-
-  const clearRelayInjection = async (silent = false) => {
-    const result = await run(() => call<RelayResult>("clear_relay_injection"));
-    if (result) {
-      setRelay(result);
-      await refreshRelayFiles(true);
-      if (!silent || !isSuccessStatus(result.status)) showNotice(t("官方登录模式"), result.message, result.status);
-    }
-    return !!result && isSuccessStatus(result.status) && !result.configured;
-  };
-
-  const saveRelayFile = async (kind: "config" | "auth", contents: string, silent = false) => {
-    const result = await run(() => call<RelayFilesResult>("save_relay_file", { request: { kind, contents } }));
-    if (result) {
-      setRelayFiles(result);
-      if (!silent || !isSuccessStatus(result.status)) {
-        showNotice(kind === "config" ? "config.toml" : "auth.json", result.message, result.status);
-      }
-      await refreshRelay(true);
-    }
-  };
-
-  const upsertContextEntry = async (next: BackendSettings, kind: ContextKind, id: string, tomlBody: string) => {
-    const result = await run(() =>
-      call<ContextEntriesResult>("upsert_context_entry", {
-        request: { settings: next, kind, id, tomlBody },
-      }),
-    );
-    if (!result) return null;
-    let normalized = normalizeSettings(result.settings);
-    const saveResult = await run(() => call<SettingsResult>("save_settings", { settings: normalized }));
-    if (saveResult) {
-      setSettings(saveResult);
-      normalized = normalizeSettings(saveResult.settings);
-    }
-    setSettingsForm(normalized);
-    if (!isSuccessStatus(result.status)) showResultNotice(t("工具与插件"), result);
-    return normalized;
-  };
-
-  const deleteContextEntry = async (next: BackendSettings, kind: ContextKind, id: string) => {
-    const result = await run(() =>
-      call<ContextEntriesResult>("delete_context_entry", {
-        request: { settings: next, kind, id },
-      }),
-    );
-    if (!result) return null;
-    let normalized = normalizeSettings(result.settings);
-    const saveResult = await run(() => call<SettingsResult>("save_settings", { settings: normalized }));
-    if (saveResult) {
-      setSettings(saveResult);
-      normalized = normalizeSettings(saveResult.settings);
-    }
-    setSettingsForm(normalized);
-    if (!isSuccessStatus(result.status)) showResultNotice(t("工具与插件"), result);
-    return normalized;
-  };
-
-  const extractRelayCommonConfig = async (configContents: string) => {
-    const result = await run(() =>
-      call<ExtractRelayCommonConfigResult>("extract_relay_common_config", {
-        request: { configContents },
-      }),
-    );
-    if (result) showResultNotice(t("通用配置文件"), result);
-    return result && isSuccessStatus(result.status) ? result : null;
-  };
-
-  const testRelayProfile = async (profile: RelayProfile) => {
-    const result = await run(() => call<RelayProfileTestResult>("test_relay_profile", { profile }));
-    if (result) showNotice(t("供应商测试"), result.message, result.status);
-  };
-
-  const diagnoseRelayProfile = async (profile: RelayProfile) => {
-    const result = await run(() => call<ProviderDoctorResult>("diagnose_relay_profile", { profile }));
-    if (result) showNotice("Provider Doctor", result.message, result.status);
-    return result ?? null;
-  };
-
-  const testStepwiseSettings = async (settings: BackendSettings) => {
-    const result = await run(() => call<StepwiseTestResult>("test_stepwise_settings", { settings }));
-    if (result) showNotice("Stepwise 测试", result.message, result.status);
-  };
-
-  const fetchRelayProfileModels = async (profile: RelayProfile) => {
-    const result = await run(() => call<RelayProfileModelsResult>("fetch_relay_profile_models", { profile }));
-    if (result) showNotice(t("模型列表"), result.message, result.status);
-    return result && isSuccessStatus(result.status) ? result.models : null;
-  };
-
-  const switchOfficialMode = async () => {
-    const switched = await clearRelayInjection(true);
-    if (!switched) return;
-    const result = await saveLaunchMode("relay", true);
-    if (result) showNotice(t("官方登录模式"), t("已切回官方登录；Codex增强已设为兼容增强。"), result.status);
-  };
-
-  const switchPureApiMode = async () => {
-    const switched = await applyPureApiInjection(true);
-    if (!switched) return;
-    const result = await saveLaunchMode("patch", true);
-    if (result) showNotice(t("纯 API 模式"), t("已切换到纯 API；Codex增强已设为完整增强。"), result.status);
-  };
-
-  const switchRelayProfile = async (next: BackendSettings, previousActiveRelayId = settingsForm.activeRelayId) => {
-    if (relaySwitching) {
-      showNotice(t("供应商切换中"), t("上一次切换还没有完成，请稍后再试。"), "failed");
-      return;
-    }
-    let switchSettings = normalizeSettings(next);
-    if (!switchSettings.relayProfilesEnabled) {
-      showNotice(t("供应商配置已关闭"), t("当前不会写入 Codex config.toml / auth.json。打开供应商配置总开关后再切换。"), "failed");
-      return;
-    }
-    const targetBeforeSnapshot = activeRelayProfile(switchSettings);
-    logDiagnostic("switchRelayProfile.start", {
-      currentRelayId: settingsForm.activeRelayId,
-      targetRelayId: switchSettings.activeRelayId,
-      targetRelayName: targetBeforeSnapshot.name,
-      targetRelayMode: targetBeforeSnapshot.relayMode,
-    });
-    const selectedBeforeSave = activeRelayProfile(switchSettings);
-    const validationError = relayProfileSwitchValidation(selectedBeforeSave);
-    if (validationError) {
-      logDiagnostic("switchRelayProfile.validation_failed", {
-        targetRelayId: selectedBeforeSave.id,
-        targetRelayName: selectedBeforeSave.name,
-        error: validationError,
-      });
-      showNotice(t("供应商配置可能不正确"), validationError, "failed");
-      return;
-    }
-    switchSettings = await snapshotActiveRelayFilesBeforeSwitch(switchSettings, previousActiveRelayId);
-    const selectedAfterSave = activeRelayProfile(switchSettings);
-    const command = relayProfileSwitchCommand(selectedAfterSave);
-
-    logDiagnostic("switchRelayProfile.apply_start", {
-      targetRelayId: selectedAfterSave.id,
-      targetRelayName: selectedAfterSave.name,
-      previousActiveRelayId,
-      command,
-    });
-    setRelaySwitching(true);
-    try {
-      const result = await run(() =>
-        call<RelaySwitchResult>("switch_relay_profile", {
-          request: { settings: switchSettings, previousActiveRelayId },
-        }),
-      );
-      if (!result) {
-        logDiagnostic("switchRelayProfile.apply_no_result", {
-          targetRelayId: selectedAfterSave.id,
-        });
-        return;
-      }
-      const selectedSettings = normalizeSettings(result.settings);
-      setSettings({
-        status: result.status,
-        message: result.message,
-        settings: selectedSettings,
-        settings_path: result.settingsPath,
-        user_scripts: result.user_scripts as UserScriptInventory,
-      });
-      setSettingsForm(selectedSettings);
-      setRelay({
-        status: result.status,
-        message: result.message,
-        ...result.relay,
-      });
-      await refreshRelayFiles(true);
-      if (!isSuccessStatus(result.status)) {
-        logDiagnostic("switchRelayProfile.apply_failed", {
-          targetRelayId: selectedAfterSave.id,
-          status: result.status,
-          message: result.message,
-          activeRelayId: selectedSettings.activeRelayId,
-        });
-        showNotice(t("供应商切换"), result.message, result.status);
-        return;
-      }
-      const currentSelected = activeRelayProfile(selectedSettings);
-      logDiagnostic("switchRelayProfile.ok", {
-        targetRelayId: currentSelected.id,
-        launchMode: selectedSettings.launchMode,
-        status: result.status,
-      });
-      showNotice(t("供应商切换"), relayProfileModeSwitchedText(currentSelected), result.status);
-    } finally {
-      setRelaySwitching(false);
-    }
-  };
-
-  const snapshotActiveRelayFilesBeforeSwitch = async (
-    next: BackendSettings,
-    previousActiveRelayId: string,
-  ): Promise<BackendSettings> => {
-    const profileId = previousActiveRelayId.trim();
-    if (!profileId) return next;
-    const result = await run(() =>
-      call<SettingsBackfillResult>("backfill_relay_profile_from_live", {
-        request: { settings: next, profileId },
-      }),
-    );
-    if (!result) return next;
-    const normalized = normalizeSettings(result.settings);
-    if (!isSuccessStatus(result.status)) {
-      showNotice(t("供应商切换"), result.message, result.status);
-      return next;
-    }
-    return normalized;
   };
 
   const copyText = async (text: string, message: string) => {
@@ -1765,8 +815,8 @@ export function App() {
     }
   };
 
-  const showNotice = (title: string, message: string, status?: Status) => {
-    setNotice({ title, message: t(message), status });
+  const showNotice = (title: string, message: string, status?: Status, action?: NoticeAction) => {
+    setNotice({ title, message: t(message), status, action });
   };
 
   const exitManagerApp = async () => {
@@ -1786,91 +836,530 @@ export function App() {
     showNotice(title, result.message, result.status);
   };
 
+  // 正在处理的快捷面板请求数。轻量模式下主窗口可能是为请求在后台重建的，
+  // 请求没做完时不能释放窗口，否则结果回不去（#2677）。
+  const trayRequestsInFlight = useRef(0);
+  // 主窗口仍隐藏时按轻量模式释放（窗口可见、开关关掉时后端不做任何事）。
+  const releaseMainWindowWhenHidden = () => {
+    if (trayRequestsInFlight.current === 0) void invoke("main_window_release_when_hidden").catch(() => {});
+  };
+
   useEffect(() => {
+    // 工具栏只依赖本地配置，不能排在广告等网络请求之后。
+    // 切换语言会重载窗口，串行等待会让三个 Agent 图标长时间消失。
+    void refreshTools(true);
+    // 本地加载互不依赖，一起发出；设置最先发，要不要自动打开启动引导等它读回来再决定。
+    const settingsLoad = refreshSettings(true);
+    if (setupChecking) {
+      // 本地存储说向导没出现过，不等于真没出现过：设置文件里可能留着记号（#2936）。
+      void resolveSetupAutoOpen(async () => (await settingsLoad)?.managerAgentFocus).then((autoOpen) => {
+        if (autoOpen) {
+          // 第一次启动：打开向导，同时记下它出现过，之后只留侧栏的进度卡。
+          markSetupSeen();
+          setSetupOpen(true);
+          setWizardOpen(true);
+        }
+        setSetupChecking(false);
+      });
+    }
+    // 启动落在首页，首页就是赞助商推荐，所以启动就拉一次；它是网络请求，不挡后面的本地加载。
+    void refreshAds(true);
+    const localLoads = Promise.all([
+      settingsLoad,
+      refreshOverview(true),
+      refreshEnvConflicts(true),
+      refreshProviderSyncTargets(true),
+      refreshPendingProviderImport(true),
+      refreshPendingDreamSkinCommunity(),
+      refreshPendingExtensionInstall(),
+      refreshPendingResourceImport(),
+    ]);
     void (async () => {
       const startup = await run(() => call<StartupResult>("startup_options"));
-      if (startup?.showUpdate) {
-        setRoute("about");
+      const handledNavigation = await consumePendingManagerNavigation();
+      if (!handledNavigation && startup?.showUpdate) {
+        setSettingsFocus("app-settings-update");
+        setRoute("settings");
         void checkUpdate(false);
       } else {
         void checkUpdate(true);
       }
-      await refreshOverview(true);
-      await refreshSettings(true);
-      await refreshRelay(true);
-      await refreshEnvConflicts(true);
-      await refreshProviderSyncTargets(true);
-      await refreshPendingProviderImport(true);
-      await refreshRemotePluginMarketplace(true);
+      await localLoads;
+      // 登录启动或为快捷面板请求在后台重建时窗口是隐藏的：启动流程走完后按轻量模式释放（#2677）。
+      releaseMainWindowWhenHidden();
     })();
+    // 只在挂载时跑一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 主题卡片的「更多操作」是原生 details 弹层：原生不会因为点了别处就收起，
+  // 会出现多个菜单同时展开。这里统一做外点收起（details 的开关是 DOM 瞬态，不经 React 状态）。
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest("[data-popover-menu]")) return;
+      document.querySelectorAll<HTMLDetailsElement>("details[data-popover-menu][open]").forEach((node) => {
+        node.open = false;
+      });
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
   }, []);
 
   useEffect(() => {
-    if (getLanguage() === "en") {
+    let disposed = false;
+    let stopListening: (() => void) | undefined;
+    void listen(MANAGER_NAVIGATION_EVENT, () => {
+      if (disposed) return;
+      void consumeNavigationRef.current();
+      // 窗口被唤起或获得焦点：顺带读一次待确认的网页导入 / 一键换肤。
+      void refreshPendingProviderImport(true);
+      void refreshPendingDreamSkinCommunity();
+      void refreshPendingExtensionInstall();
+      void refreshPendingResourceImport();
+    }).then((unlisten) => {
+      if (disposed) {
+        unlisten();
+      } else {
+        stopListening = unlisten;
+      }
+    });
+    return () => {
+      disposed = true;
+      stopListening?.();
+    };
+  }, []);
+
+  // 托盘快捷面板发来的请求：打开某页、启动 / 重启 / 停止 Codex。
+  // 复用主窗口现有流程（校验、冲突弹窗、等待启动结果），做完给面板回一个结果；
+  // 没成功时把主窗口叫出来，失败提示是在主窗口里弹的。
+  // 监听只注册一次，处理函数每次渲染更新到 ref 里，读到的总是最新状态。
+  const trayRequestHandlerRef = useRef<(request: TrayRequest) => Promise<TrayResult>>(async (request) => ({ id: request.id, ok: false }));
+  trayRequestHandlerRef.current = async (request: TrayRequest): Promise<TrayResult> => {
+    const revealMainWindow = () => void invoke("tray_panel_action", { action: "open" }).catch(() => {});
+    if (request.kind === "navigate") {
+      if (request.route === "addDirectProvider") {
+        setAddDirectProviderRequested(true);
+        await switchTool("codex", "relay");
+        return { id: request.id, ok: true };
+      }
+      if (request.route === "sessions" || request.route === "requestLog") setActiveTool("codex");
+      await navigate(request.route);
+      return { id: request.id, ok: true };
+    }
+    const done = request.kind === "launch" ? await launch() : request.kind === "restart" ? await restart() : await stopCodex();
+    if (!done) revealMainWindow();
+    return { id: request.id, ok: done };
+  };
+
+  useEffect(() => {
+    if (route !== "sessions") return;
+    let disposed = false;
+    void call<CommandResult<ProviderSyncPayload>>("load_provider_sync_recovery").then((result) => {
+      if (disposed || !result.recoveryJournalPath) return;
+      setProviderSyncProgress((current) => current.active ? current : ({ active: false, percent: 0, message: result.message, result }));
+    }).catch(() => {});
+    return () => { disposed = true; };
+  }, [route, recoveryRefreshRequest]);
+
+  useEffect(() => {
+    if (getLanguage() !== "zh") {
       void invoke("update_tray_labels", {
-        showLabel: "Show window",
-        quitLabel: "Quit",
-        windowTitle: "Codex++ Manager",
+        showLabel: t("显示主窗口"),
+        windowsLabel: t("Codex 窗口"),
+        quitLabel: t("退出程序"),
+        windowTitle: "Codex++",
       });
     }
   }, []);
 
+  // 网页导入 / 一键换肤链接存下后后端发事件（macOS「打开 URL」）；Windows 由新进程存好后唤起本窗口，
+  // 窗口获得焦点时后端发导航事件（见上面的监听），两种情况都在这里读一次，不再定时轮询磁盘。
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    let disposed = false;
+    let stopListening: (() => void) | undefined;
+    void listen(PENDING_IMPORT_CHANGED_EVENT, () => {
+      if (disposed) return;
       void refreshPendingProviderImport(true);
-    }, 1200);
-    return () => window.clearInterval(timer);
+      void refreshPendingDreamSkinCommunity();
+      void refreshPendingExtensionInstall();
+      void refreshPendingResourceImport();
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else stopListening = unlisten;
+    });
+    return () => {
+      disposed = true;
+      stopListening?.();
+    };
   }, []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
-    document.documentElement.classList.toggle("light", theme === "light");
-    window.localStorage.setItem("codex-plus-theme", theme);
-  }, [theme]);
+    // 来回切窗口时每次聚焦都会触发：5 秒内只刷新一次概览。
+    let lastRefreshAt = 0;
+    const refresh = () => {
+      const now = Date.now();
+      if (now - lastRefreshAt < FOCUS_REFRESH_MIN_INTERVAL_MS) return;
+      lastRefreshAt = now;
+      void refreshOverview(true);
+    };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
 
-  const saveCodexAppPath = async (appPath: string) => {
-    const next = { ...settingsForm, codexAppPath: appPath };
-    const result = await run(() => call<SettingsResult>("save_settings", { settings: next }));
-    if (result) {
+  // 侧栏保存与热重载可能紧接着完成；只读最后一次，不覆盖管理器里的其它编辑。
+  useEffect(() => {
+    let timer: number | undefined;
+    const listener = listen("codex-plus-user-scripts-changed", () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void refreshUserScriptInventory(true), 80);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      void listener.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  // 网关改了 Codex 的直连设置（接入 / 断开网关），或在 Codex 设置页改了开关：
+  // 重新读取并把尚未保存的编辑叠上去，免得用旧设置整份写回或撞上 revision 冲突。
+  useEffect(() => {
+    let disposed = false;
+    let stopListening: (() => void) | undefined;
+    const syncExternalSettings = async () => {
+      let result: SettingsResult;
+      try {
+        result = await call<SettingsResult>("load_settings");
+      } catch {
+        return;
+      }
+      if (disposed || !isSuccessStatus(result.status)) return;
+      const previous = settingsRef.current?.settings;
+      const latest = normalizeSettings(result.settings);
       setSettings(result);
-      const normalized = normalizeSettings(result.settings);
-      setSettingsForm(normalized);
-      setLaunchForm((current) => ({ ...current, appPath: normalized.codexAppPath }));
-      await refreshOverview(true);
-    }
-    return result;
-  };
+      setSettingsForm((current) => (previous
+        ? rebaseSettingsEdits(normalizeSettings(current), normalizeSettings(previous), latest)
+        : latest));
+    };
+    void listen("codex-plus-settings-changed", () => {
+      if (!disposed) void syncExternalSettings();
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else stopListening = unlisten;
+    });
+    return () => {
+      disposed = true;
+      stopListening?.();
+    };
+  }, []);
 
-  const actions = useMemo(
-    () => ({
+  useEffect(() => {
+    let disposed = false;
+    let stopListening: (() => void) | undefined;
+    void listen("runtime-health-changed", () => {
+      if (!disposed) void refreshOverview(true);
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else {
+        stopListening = unlisten;
+        // 先订阅再读取，覆盖后台恢复早于监听安装完成的情况。
+        void refreshOverview(true);
+      }
+    });
+    return () => {
+      disposed = true;
+      stopListening?.();
+    };
+  }, []);
+
+  // 各功能的状态与操作在各自的 use-*.ts 里，这里只负责接起来。
+  const {
+    prevLaunchStatusRef,
+    handledTerminalLaunchRef,
+    setLaunchForm,
+    launchForm,
+    setDreamSkinRestartPending,
+    launch,
+    restart,
+    stopCodex,
+    launchPending,
+    dreamSkinRestartPending,
+  } = useLaunch({ showNotice, refreshOverview, run, call, setOverview });
+  const {
+    refreshMultiLaunchInstances,
+    launchMultiInstance,
+    restoreMultiLaunchInstance,
+    restartMultiLaunchInstance,
+    stopMultiLaunchInstance,
+    multiLaunchPending,
+    multiLaunchInstances,
+    multiLaunchInstancesLoading,
+    multiLaunchActionPending,
+  } = useMultiLaunch({ run, call, showNotice, route });
+  const {
+    localSessionsRef,
+    refreshLocalSessions,
+    selectSessionIndexCleanupCandidates,
+    listProjectSessions,
+    deleteLocalSession,
+    deleteLocalSessions,
+    archiveLocalSessions,
+    localSessions,
+    localSessionFilter,
+    updateLocalSessionFilter,
+    listSourceGroupSessions,
+    listSessionSourcePage,
+    saveSessionSourceRules,
+    saveSessionRetentionPolicy,
+    sessionIndexCleanupDialog,
+    setSessionIndexCleanupDialog,
+  } = useSessionManagement({ run, call, showResultNotice, setSettings, setSettingsForm, showNotice });
+  const {
+    refreshProviderSyncTargets,
+    refreshSessionIndexRepairReport,
+    setProviderSyncProgress,
+    syncProvidersNow,
+    recoverProviderSync,
+    repairSessionIndex,
+    setSelectedProviderSyncTarget,
+    providerSyncProgress,
+    sessionIndexRepairActive,
+    sessionIndexRepairReport,
+    sessionIndexRepairReportError,
+    providerSyncTargets,
+    selectedProviderSyncTarget,
+  } = useSessionSync({
+    run,
+    call,
+    settingsForm,
+    showNotice,
+    refreshLocalSessions,
+    selectSessionIndexCleanupCandidates,
+    setSettingsForm,
+    routeRef,
+    route,
+  });
+  const {
+    refreshScriptMarket,
+    refreshUserScriptInventory,
+    refreshPendingDreamSkinCommunity,
+    refreshPendingExtensionInstall,
+    restoreDreamSkin,
+    reloadUserScripts,
+    installMarketScript,
+    setUserScriptsEnabled,
+    setUserScriptsSkipNextStart,
+    setUserScriptEnabled,
+    setExtensionConfig,
+    showExtensionNotice,
+    deleteUserScript,
+    scriptMarket,
+    pendingDreamSkinCommunity,
+    dreamSkinCommunityInstalling,
+    confirmPendingDreamSkinCommunity,
+    dismissPendingDreamSkinCommunity,
+    pendingExtensionPrepared,
+    cancelPendingExtensionInstall,
+    confirmPendingExtensionInstall,
+  } = useExtensionActions({
+    overview,
+    launchForm,
+    run,
+    call,
+    showResultNotice,
+    setSettingsWithRuntime,
+    setSettings,
+    setSettingsForm,
+    showNotice,
+    settings,
+    navigateRef,
+    refreshSettings,
+    setRoute,
+    setDreamSkinRestartPending,
+  });
+  const {
+    refreshCcsProviders,
+    refreshPendingProviderImport,
+    refreshPendingResourceImport,
+    importCcsProviders,
+    importMagpieProviders,
+    ccsProviders,
+    pendingProviderImport,
+    confirmPendingProviderImport,
+    dismissPendingProviderImport,
+    pendingResourceImport,
+    resourceImportBusy,
+    confirmPendingResourceImport,
+    dismissPendingResourceImport,
+  } = useProviderImports({
+    run,
+    call,
+    showResultNotice,
+    setSettings,
+    setSettingsForm,
+    showNotice,
+    refreshSettings,
+  });
+  const {
+    checkUpdate,
+    performUpdate,
+    update,
+    updateNotifications,
+    updateDownload,
+    setUpdatePrompt,
+    updateInstallProgress,
+    updatePrompt,
+    closeUpdatePrompt,
+    skipUpdateVersion,
+  } = useUpdates({ settings, call, showNotice, setSettings, setSettingsForm, run });
+  const {
+    saveSettingsValue,
+    saveSettings,
+    autoSaveSettings,
+    resetSettings,
+    exportSettings,
+    importSettings,
+    chooseSettingsPath,
+    resetSettingsPath,
+    saveCodexAppPath,
+    saveCommonTemplate,
+    useDesktopCodexCli,
+  } = useSettingsActions({
+    run,
+    call,
+    setSettings,
+    setSettingsForm,
+    showNotice,
+    settingsForm,
+    settings,
+    showResultNotice,
+    setLaunchForm,
+    refreshOverview,
+    settingsRef,
+    route,
+  });
+  const {
+    refreshAutoTakeover,
+    setAutoTakeover,
+    runAutoTakeoverCommand,
+    autoTakeover,
+    autoTakeoverOn,
+  } = useAutoTakeover({
+    settings,
+    run,
+    call,
+    showResultNotice,
+    saveSettingsValue,
+    setSettings,
+    route,
+    setWatcher,
+  });
+  const {
+    refreshWeixinStatus,
+    weixinStatus,
+    weixinQr,
+    beginWeixinQrLogin,
+    startWeixinConnect,
+    stopWeixinConnect,
+    chooseWeixinPath,
+  } = useWeixin({
+    run,
+    call,
+    showResultNotice,
+    settingsForm,
+    saveSettingsValue,
+    refreshSettings,
+    setSettingsForm,
+    showNotice,
+    route,
+  });
+  const {
+    applyRelayInjection,
+    applyPureApiInjection,
+    clearRelayInjection,
+    saveRelayFile,
+    extractRelayCommonConfig,
+    testRelayProfile,
+    diagnoseRelayProfile,
+    fetchRelayProfileModels,
+    switchRelayProfile,
+    switchOfficialMode,
+    switchPureApiMode,
+    relaySwitching,
+  } = useRelayActions({
+    run,
+    call,
+    settingsForm,
+    showNotice,
+    setSettings,
+    setSettingsForm,
+    refreshRelayFiles,
+    setRelayFiles,
+    showResultNotice,
+    logDiagnostic,
+    setLiveConflictDialog,
+  });
+  const {
+    refreshLiveContextEntries,
+    syncLiveContextEntries,
+    applyContextEntry,
+    previewMcpServersJson,
+    importMcpServersJson,
+    liveContextEntries,
+  } = useContextEntries({ run, call, showResultNotice, setSettings, setSettingsForm });
+  const { setThemePreference, theme, themePreference } = useWindowTheme({ trayRequestsInFlight, trayRequestHandlerRef, releaseMainWindowWhenHidden });
+
+  // 页面拿到的操作：方法引用整个生命周期不变、调用时总读最新 state（以前是依赖列表很长的 useMemo，
+  // 漏了 relaySwitching 等值，切换供应商期间按钮仍可点）；会变的数据单独列出，变了才换新对象。
+  const actionCallbacks = useStableCallbacks({
       refreshCurrent: () => navigate(route),
       launch,
+      launchMultiInstance,
+      refreshMultiLaunchInstances,
+      restoreMultiLaunchInstance,
+      restartMultiLaunchInstance,
+      stopMultiLaunchInstance,
       restart,
-      repairPluginMarketplace,
-      refreshRemotePluginMarketplace,
-      repairRemotePluginMarketplace,
-      installEntrypoints,
-      uninstallEntrypoints,
+      stopCodex,
       repairShortcuts,
       checkUpdate,
       performUpdate,
       saveSettings,
       saveSettingsValue,
+      autoSaveSettings,
+      previewSettingsForm: (next: BackendSettings) => setSettingsForm(normalizeSettings(next)),
       refreshSettings,
       resetSettings,
-      resetImageOverlaySettings,
+      exportSettings,
+      importSettings,
+      chooseSettingsPath,
+      resetSettingsPath,
       chooseCodexAppPath: async (mode: "folder" | "file") => {
         let selected: unknown;
         try {
+          const fileDialogOptions = enhancementPlatform === "windows"
+            ? {
+                directory: false,
+                multiple: false,
+                title: t("选择 Codex.exe"),
+                filters: [{ name: t("Codex 应用"), extensions: ["exe"] }],
+              }
+            : enhancementPlatform === "macos"
+              ? {
+                  directory: false,
+                  multiple: false,
+                  title: t("选择 Codex.app"),
+                  filters: [{ name: t("Codex 应用"), extensions: ["app"] }],
+                }
+              : {
+                  // Linux 下可执行文件通常无后缀（如 /usr/lib/chatgpt/ChatGPT、~/.nix-profile/bin/chatgpt），不设扩展名过滤（#3557）。
+                  directory: false,
+                  multiple: false,
+                  title: t("选择可执行文件"),
+                };
           selected = await open(
             mode === "folder"
               ? { directory: true, multiple: false, title: t("选择 Codex 应用目录") }
-              : {
-                  directory: false,
-                  multiple: false,
-                  title: t("选择 Codex.exe 或 Codex.app"),
-                  filters: [{ name: t("Codex 应用"), extensions: ["exe", "app"] }],
-                },
+              : fileDialogOptions,
           );
         } catch (error) {
           // Surface plugin failures (e.g. missing capability permission) so the
@@ -1897,28 +1386,7 @@ export function App() {
           await refreshOverview(true);
         }
       },
-      chooseImageOverlayPath: async () => {
-        let selected: unknown;
-        try {
-          selected = await open({
-            directory: false,
-            multiple: false,
-            title: t("选择覆盖图片"),
-            filters: [{ name: t("图片"), extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"] }],
-          });
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          showNotice(t("图片覆盖层"), tf("打开选择器失败：{0}", [message]), "failed");
-          return;
-        }
-        if (typeof selected === "string" && selected.trim()) {
-          setSettingsForm((current) => ({
-            ...current,
-            codexAppImageOverlayEnabled: true,
-            codexAppImageOverlayPath: selected.trim(),
-          }));
-        }
-      },
+      restoreDreamSkin,
       saveManualCodexAppPath: async () => {
         const appPath = launchForm.appPath.trim();
         if (!appPath) {
@@ -1931,229 +1399,1203 @@ export function App() {
         }
       },
       syncProvidersNow,
+      recoverProviderSync,
+      repairSessionIndex,
       refreshProviderSyncTargets,
       setProviderSyncTarget: (provider: string) => {
         setSelectedProviderSyncTarget(provider);
-        setSettingsForm((current) => ({ ...current, providerSyncLastSelectedProvider: provider }));
       },
-      setLaunchMode: async (launchMode: LaunchMode) => {
-        await saveLaunchMode(launchMode);
-      },
-      refreshRelay,
       refreshRelayFiles,
       refreshEnvConflicts,
+      refreshRelayEnvironment,
       removeEnvConflicts,
       refreshCcsProviders,
       importCcsProviders,
+      importMagpieProviders,
       refreshLiveContextEntries,
       syncLiveContextEntries,
+      refreshAds,
       refreshScriptMarket,
+      refreshUserScriptInventory,
+      reloadUserScripts: async () => { await reloadUserScripts(); },
       installMarketScript,
+      prepareExtensionInstall: refreshPendingExtensionInstall,
+      setUserScriptsEnabled,
+      setUserScriptsSkipNextStart,
       setUserScriptEnabled,
+      setExtensionConfig,
+      // 定义在下面（依赖拓展页面列表）：包一层，调用时才取。
+      navigateFromExtension: (target: string) => navigateFromExtension(target),
+      showExtensionNotice,
       deleteUserScript,
       refreshLocalSessions,
+      listProjectSessions,
       deleteLocalSession,
       deleteLocalSessions,
-      refreshZedRemoteProjects,
-      openZedRemoteProject,
-      forgetZedRemoteProject,
+      archiveLocalSessions,
       openExternalUrl,
       applyRelayInjection,
       applyPureApiInjection,
       clearRelayInjection,
       saveRelayFile,
-      upsertContextEntry,
-      deleteContextEntry,
+      applyContextEntry,
+      previewMcpServersJson,
+      importMcpServersJson,
       extractRelayCommonConfig,
       testRelayProfile,
       diagnoseRelayProfile,
-      testStepwiseSettings,
       fetchRelayProfileModels,
       switchRelayProfile,
-      relaySwitching,
       switchOfficialMode,
       switchPureApiMode,
       refreshLogs,
+      clearLogs,
+      revealDiagnosticLog,
       refreshDiagnostics,
       showMessage: async (title: string, message: string, status?: Status) => showNotice(title, message, status),
       copyLogs: () => copyText(logs?.text ?? "", t("日志已复制。")),
       copyDiagnostics: () => copyText(diagnostics?.report ?? "", t("诊断报告已复制。")),
-      goLogs: () => navigate("about"),
+      goLogs: () => { setSettingsFocus("app-settings-logs"); return navigate("settings"); },
       checkHealth: async () => {
-        await refreshOverview(true);
-        await refreshRelay(true);
-        await refreshWatcher(true);
+        await Promise.all([refreshOverview(true), refreshWatcher(true)]);
         showNotice(t("检查完成"), t("已刷新 Codex 应用、入口和 Watcher 状态。"), "ok");
       },
-      installWatcher: () => watcherAction("install_watcher"),
-      uninstallWatcher: () => watcherAction("uninstall_watcher"),
-      enableWatcher: () => watcherAction("enable_watcher"),
-      disableWatcher: () => watcherAction("disable_watcher"),
-      toggleTheme: () => setTheme((current) => (current === "dark" ? "light" : "dark")),
+      setWatcherEnabled,
+      setWatcherStartMinimized,
+      setWatcherStartCodex,
+      setWatcherStartCodexOnOpen,
+      setAutoTakeover,
+      refreshAutoTakeover: () => refreshAutoTakeover(false),
+      takeOverNow: () => runAutoTakeoverCommand("take_over_codex_now"),
+      pauseAutoTakeover: () => runAutoTakeoverCommand("pause_auto_takeover_for_instance"),
+      toggleTheme: () => setThemePreference(toggledThemePreference(theme)),
+      setThemePreference,
+  });
+  const actions: Actions = useMemo(
+    () => ({
+      ...actionCallbacks,
+      multiLaunchPending,
+      multiLaunchInstances,
+      multiLaunchInstancesLoading,
+      multiLaunchActionPending,
+      relaySwitching,
     }),
-    [route, launchForm, settingsForm, settings, removeOwnedData, update, updateInstallProgress.active, logs, diagnostics, theme, relayFiles, localSessions, zedRemoteProjects, selectedProviderSyncTarget, envConflicts, ccsProviders],
+    [actionCallbacks, multiLaunchPending, multiLaunchInstances, multiLaunchInstancesLoading, multiLaunchActionPending, relaySwitching],
   );
-  const hasUpdate = update?.updateAvailable === true;
+  // 拓展贡献的管理器页面：侧栏入口与对内置页面的顶替（见 extension-manager-pages.ts）。
+  const extensionPages = useMemo(() => managerExtensionPages(settings?.user_scripts), [settings?.user_scripts]);
+  const pageOverrides = useMemo(() => managerPageOverrides(extensionPages), [extensionPages]);
+  // 两个拓展顶替同一页时先声明的生效：后者在本地拓展行上提示「顶替未生效」。
+  const pageOverrideConflicts = useMemo(() => managerPageOverrideConflicts(extensionPages), [extensionPages]);
+  const openExtensionPage = (key: string) => {
+    setExtensionPageKey(key);
+    void navigate("extension");
+  };
+  /** 拓展页面里 codexPlusManager.navigate(target)：内置页面的路由 id，或 ext:<拓展 key>。 */
+  const navigateFromExtension = (target: string): boolean => {
+    if (target.startsWith("ext:")) {
+      const key = target.slice(4);
+      if (!extensionPages.some((page) => page.key === key)) return false;
+      openExtensionPage(key);
+      return true;
+    }
+    // 旧 id（about、maintenance…）照样接受，由 navigate 换成现在的页面。
+    const next = isRouteAlias(target) ? target : isKnownRoute(target) ? target : null;
+    if (!next || next === "extension") return false;
+    void navigate(next);
+    return true;
+  };
+  useEffect(() => {
+    if (settingsFocus) setSettingsSections(settingsSectionsFor(settingsFocus));
+  }, [settingsFocus]);
+  // 「日志与诊断」分类显示时才读日志和诊断报告（诊断在后端还要再读一遍概览）。
+  const settingsLogsShown = route === "settings" && settingsSections.includes("app-settings-logs");
+  useEffect(() => {
+    if (!settingsLogsShown) return;
+    void refreshLogs(true);
+    void refreshDiagnostics("silent");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsLogsShown]);
+  useEffect(() => {
+    if (!settingsModeRoutes.has(route)) lastMainRoute.current = route;
+  }, [route]);
+  const activeExtensionPage = route === "extension" ? extensionPages.find((page) => page.key === extensionPageKey) ?? null : null;
+  const overridingPage = route !== "extension" && !builtinPagesShown.has(route) ? pageOverrides[route] ?? null : null;
+  const shownExtensionPage = activeExtensionPage ?? overridingPage;
+  const renderExtensionPage = (page: ManagerExtensionPage) => {
+    const script = settings?.user_scripts?.scripts?.find((item) => item.key === page.key);
+    return (
+      <ExtensionManagerPanel
+        key={page.key}
+        scriptKey={page.key}
+        config={script?.package?.config ?? {}}
+        onSaveConfig={(values) => actions.setExtensionConfig(page.key, values, { merge: true })}
+        onToast={(message) => actions.showExtensionNotice(page.title, message)}
+        dataSources={page.data}
+        onNavigate={navigateFromExtension}
+        fullPage
+      />
+    );
+  };
+  // 被顶替的页面：上方说明由哪个拓展提供，可以切回内置页面；切回后也能再换回拓展页面。
+  const extensionPageView = shownExtensionPage ? (
+    <div className="extension-page-host">
+      {overridingPage ? (
+        <div className="extension-page-banner">
+          <span>{tf("此页由拓展「{0}」提供", [overridingPage.title])}</span>
+          <Button size="sm" variant="ghost" onClick={() => setBuiltinPagesShown((current) => new Set(current).add(route))}>{t("查看内置页面")}</Button>
+        </div>
+      ) : null}
+      {renderExtensionPage(shownExtensionPage)}
+    </div>
+  ) : route === "extension" ? (
+    <div className="empty">{t("这个拓展页面已经停用或不存在。")}</div>
+  ) : null;
+  const restorableOverride = route !== "extension" && builtinPagesShown.has(route) ? pageOverrides[route] ?? null : null;
+  const isGlobalPage = globalNavigationRoutes.includes(route);
+  const isManagementScreen = route === "relay" || route === "multiLaunch" || route === "sessions" || route === "context" || route === "skills" || route === "prompts";
+  const codexAppRunning = overview?.runtime_health?.codex_app?.status === "running";
+  // Codex 可能在它自己的窗口里被退出，既不经过 Codex++ 也不触发窗口聚焦（#2778）。
+  // 窗口可见时每 5 秒只查一次进程是否还在，和当前显示不一致再完整刷新概览；隐藏到托盘时彻底停掉定时器（#3623）。
+  useEffect(() => {
+    let disposed = false;
+    let timer: number | undefined;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const probe = () => {
+      if (disposed || !isWindowVisible()) return;
+      void invoke<boolean | null>("codex_app_running")
+        .then((running) => {
+          if (!disposed && typeof running === "boolean" && running !== codexAppRunning) void refreshOverview(true);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!disposed) schedule();
+        });
+    };
+    const schedule = () => {
+      clearTimer();
+      if (disposed || !isWindowVisible()) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        probe();
+      }, codexRunningPollMs);
+    };
+    const unsubscribe = subscribeWindowVisibility((visible) => {
+      if (visible) {
+        clearTimer();
+        probe();
+      } else {
+        clearTimer();
+      }
+    });
+    schedule();
+    return () => {
+      disposed = true;
+      clearTimer();
+      unsubscribe();
+    };
+  }, [codexAppRunning]);
+  /**
+   * 「连接与供应商」页的「经网关」：和「Agent 接入」页打开 Codex 开关同一条命令（save_gateway_binding），
+   * 沿用上次的接入设置（默认模型等）；共享供应商是空的或模型不在池里时说明原因并带去对应页面。
+   * 切回直连走「断开并还原」（先预览再确认），见 legacyDisconnectOpen。
+   */
+  const [codexConnecting, setCodexConnecting] = useState(false);
+  const connectCodexGateway = async (model?: string) => {
+    if (codexConnecting) return;
+    setCodexConnecting(true);
+    try {
+      const loaded = await invoke<GatewayResult>("load_gateway");
+      const rawPayload = loaded.gateway && Array.isArray(loaded.pool) ? (loaded as GatewayPayload) : null;
+      const payload = payloadForAgent(rawPayload, "codex");
+      const previous = payload?.gateway.bindings?.codex;
+      // 在列表里点了某个共享供应商的「使用」：默认模型换成它的；其余接入设置沿用上次的。
+      let draft = { ...draftFromBinding(previous), ...(model ? { model } : {}) };
+      let issue = validateDraft(draft, payload);
+      // 未显式指定模型（点「聚合」切回本地服务）且上次默认模型已不在当前共享供应商里时，
+      // 自动改用共享池第一个可用模型，避免切直连后因旧默认模型失效被卡住（#3884）。
+      if (!model && issue === "共享供应商里没有这个模型") {
+        const fallback = agentModels(payload, draft.poolExclude)[0] ?? "";
+        if (fallback) {
+          draft = { ...draft, model: fallback };
+          issue = validateDraft(draft, payload);
+        }
+      }
+      if (issue) {
+        const emptyPool = issue.includes("共享供应商是空的");
+        await showNotice(
+          t("切换到本地服务"),
+          emptyPool ? t("还没有可用于聚合的供应商，先在这里点「添加供应商」添加一家。") : t(issue),
+          emptyPool ? "warning" : "failed",
+        );
+        void navigate(emptyPool ? "relay" : "gateway");
+        return;
+      }
+      const result = await invoke<GatewayResult>("save_gateway_binding", { agent: "codex", binding: { ...bindingFromDraft(draft, previous), enabled: true }, reconnect: true });
+      publishGatewayPayload(result);
+      await refreshSettings(true);
+      await showNotice(t("切换到本地服务"), result.message, isSuccessStatus(result.status as Status) ? "ok" : "failed");
+    } catch (error) {
+      await showNotice(t("切换到本地服务"), stringifyError(error), "failed");
+    } finally {
+      setCodexConnecting(false);
+    }
+  };
+  /** 断开本地服务后切到列表里点的那个直连供应商（断开时已切回接入前的那个，是它就不再切）。 */
+  const switchAfterDisconnect = async () => {
+    const target = legacyDisconnectThen.current;
+    legacyDisconnectThen.current = null;
+    if (!target) return;
+    try {
+      const fresh = await invoke<SettingsResult>("load_settings");
+      if (!isSuccessStatus(fresh.status)) return;
+      const current = normalizeSettings(fresh.settings);
+      if (current.activeRelayId === target || !current.relayProfiles.some((profile) => profile.id === target)) return;
+      await switchRelayProfile(syncLegacyRelayFields({ ...current, activeRelayId: target }), current.activeRelayId);
+    } catch (error) {
+      await showNotice(t("切换供应商"), stringifyError(error), "failed");
+    }
+  };
+  /** 聚合模式下点了直连列表里某家的「使用」：自动完成安全断开并切换到所选直连供应商，不弹断开确认框。 */
+  const switchDirectFromGateway = async (target: string) => {
+    if (codexConnecting || relaySwitching) return;
+    setCodexConnecting(true);
+    try {
+      const previewRes = await invoke<{ status: string; message: string; preview?: { previewToken?: string; canDisconnect?: boolean; fullSwitch?: { relayId: string } | null } }>(
+        "preview_gateway_disconnect",
+        { agent: "codex" },
+      );
+      const preview = previewRes.preview;
+      const token = preview?.previewToken?.trim() ?? "";
+      if (!isSuccessStatus(previewRes.status as Status) || !preview || !token || (!preview.canDisconnect && !preview.fullSwitch)) {
+        // 极端情况无法自动断开时，退回预览对话框展示原因。
+        legacyDisconnectThen.current = target;
+        setLegacyDisconnectOpen(true);
+        return;
+      }
+      const command = preview.canDisconnect ? "disable_gateway_binding" : "disable_gateway_binding_full_switch";
+      const disconnectRes = await invoke<GatewayResult>(command, { agent: "codex", previewToken: token });
+      publishGatewayPayload(disconnectRes);
+      if (!isSuccessStatus(disconnectRes.status as Status)) {
+        await showNotice(t("切换供应商"), disconnectRes.message, "failed");
+        return;
+      }
+      await refreshSettings(true);
+      const fresh = await invoke<SettingsResult>("load_settings");
+      if (!isSuccessStatus(fresh.status)) {
+        await showNotice(t("切换供应商"), disconnectRes.message, "ok");
+        return;
+      }
+      const current = normalizeSettings(fresh.settings);
+      if (current.activeRelayId === target) {
+        const chosen = current.relayProfiles.find((profile) => profile.id === target);
+        await showNotice(t("切换供应商"), chosen?.name ? tf("已切换到「{0}」", [chosen.name]) : disconnectRes.message, "ok");
+        return;
+      }
+      if (current.relayProfiles.some((profile) => profile.id === target)) {
+        await switchRelayProfile(syncLegacyRelayFields({ ...current, activeRelayId: target }), current.activeRelayId);
+      }
+    } catch (error) {
+      await showNotice(t("切换供应商"), stringifyError(error), "failed");
+    } finally {
+      setCodexConnecting(false);
+    }
+  };
+  /** 直连模式下点击某个 ChatGPT 账号的「使用」：必要时先自动断开本地服务，再切到官方直连并写入该账号登录态。 */
+  const switchChatgptDirect = async (accountRef: string, accountName: string) => {
+    if (codexConnecting || relaySwitching) return;
+    setCodexConnecting(true);
+    try {
+      const normalizedBefore = normalizeSettings(settingsForm);
+      if (normalizedBefore.activeRelayId === CODEX_GATEWAY_RELAY_ID) {
+        type DisconnectPreviewResponse = {
+          status: string;
+          message: string;
+          preview?: {
+            previewToken?: string;
+            canDisconnect?: boolean;
+            needsDirectProvider?: boolean;
+            fullSwitch?: { relayId: string } | null;
+          };
+        };
+        let previewRes = await invoke<DisconnectPreviewResponse>(
+          "preview_gateway_disconnect",
+          { agent: "codex" },
+        );
+        // 聚合模式下如果没有别的直连供应商，先补建一个 OpenAI Official 直连配置，再重新预演断开（#3475）。
+        if (
+          isSuccessStatus(previewRes.status as Status)
+          && previewRes.preview
+          && !previewRes.preview.canDisconnect
+          && !previewRes.preview.fullSwitch
+          && previewRes.preview.needsDirectProvider
+        ) {
+          const freshBefore = await invoke<SettingsResult>("load_settings");
+          if (isSuccessStatus(freshBefore.status)) {
+            const currentBefore = normalizeSettings(freshBefore.settings);
+            const hasOfficial = currentBefore.relayProfiles.some(
+              (profile) => profile.relayMode === "official" && !profile.officialMixApiKey,
+            );
+            if (!hasOfficial) {
+              const officialDraft = {
+                ...createRelayProfile(currentBefore),
+                name: "OpenAI Official",
+                relayMode: "official" as const,
+                officialMixApiKey: false,
+                protocol: "responses" as const,
+                baseUrl: "",
+                upstreamBaseUrl: "",
+                apiKey: "",
+                configContents: "",
+                authContents: "",
+              };
+              const savedOfficial = await invoke<SettingsResult>("save_settings", {
+                settings: syncLegacyRelayFields({
+                  ...currentBefore,
+                  relayProfiles: [...currentBefore.relayProfiles, officialDraft],
+                }),
+                expectedRevision: currentBefore.revision,
+              });
+              if (isSuccessStatus(savedOfficial.status)) {
+                previewRes = await invoke<DisconnectPreviewResponse>(
+                  "preview_gateway_disconnect",
+                  { agent: "codex" },
+                );
+              }
+            }
+          }
+        }
+        const preview = previewRes.preview;
+        const token = preview?.previewToken?.trim() ?? "";
+        if (!isSuccessStatus(previewRes.status as Status) || !preview || !token || (!preview.canDisconnect && !preview.fullSwitch)) {
+          setLegacyDisconnectOpen(true);
+          return;
+        }
+        const command = preview.canDisconnect ? "disable_gateway_binding" : "disable_gateway_binding_full_switch";
+        const disconnectRes = await invoke<GatewayResult>(command, { agent: "codex", previewToken: token });
+        publishGatewayPayload(disconnectRes);
+        if (!isSuccessStatus(disconnectRes.status as Status)) {
+          await showNotice(t("切换供应商"), disconnectRes.message, "failed");
+          return;
+        }
+      }
+      const fresh = await invoke<SettingsResult>("load_settings");
+      if (!isSuccessStatus(fresh.status)) {
+        await showNotice(t("切换供应商"), fresh.message, "failed");
+        return;
+      }
+      const current = normalizeSettings(fresh.settings);
+      let official = current.relayProfiles.find((profile) => profile.relayMode === "official" && !profile.officialMixApiKey) ?? null;
+      let nextProfiles = current.relayProfiles;
+      let createdOfficial = false;
+      if (!official) {
+        official = {
+          ...createRelayProfile(current),
+          name: "OpenAI Official",
+          relayMode: "official",
+          officialMixApiKey: false,
+          protocol: "responses",
+          baseUrl: "",
+          upstreamBaseUrl: "",
+          apiKey: "",
+          configContents: "",
+          authContents: "",
+        };
+        nextProfiles = [...current.relayProfiles, official];
+        createdOfficial = true;
+      }
+      if (createdOfficial || current.activeRelayId !== official.id) {
+        const switched = await switchRelayProfile(
+          syncLegacyRelayFields({ ...current, relayProfiles: nextProfiles, activeRelayId: official.id }),
+          current.activeRelayId,
+        );
+        if (!switched) return;
+      }
+      const identityRes = await invoke<NativeAuthResult>("set_codex_login_identity", { kind: "account", accountRef });
+      if (identityRes.status !== "ok") {
+        await showNotice(t("切换供应商"), identityRes.message, "failed");
+        return;
+      }
+      await refreshSettings(true);
+      await showNotice(t("切换供应商"), tf("已切换到「{0}」（官方直连），重启 Codex 后生效。", [maskAccountName(accountName)]), "ok");
+    } catch (error) {
+      await showNotice(t("切换供应商"), stringifyError(error), "failed");
+    } finally {
+      setCodexConnecting(false);
+    }
+  };
+  // 「启动 / 重启 Codex」：Codex 页面的顶栏按钮和侧栏播放键共用一份状态，都走 actions.launch / actions.restart。
+  const codexToolEntry = toolEntries.find((entry) => entry.id === "codex");
+  const codexLaunch: CodexLaunchState = {
+    running: codexAppRunning,
+    busy: launchPending,
+    unavailableReason: overview?.codex_app?.status === "missing"
+      ? t("没有找到 Codex 应用，请先安装 Codex")
+      : codexToolEntry && !codexToolEntry.switchable
+        ? t("Codex 暂未接入，无法从这里启动")
+        : null,
+    onLaunch: () => void actions.launch(),
+    onRestart: () => void actions.restart(),
+  };
+  // 侧栏 Codex 行和「Agent 接入」里的 Codex 行共用这一份运行时对象：两边都是启动 / 停止同一个进程。
+  const codexRun = {
+    running: codexAppRunning,
+    unattached: Boolean(overview?.runtime_health?.codex_unattached),
+    busy: launchPending,
+    unavailableReason: codexLaunch.unavailableReason,
+    onStart: codexLaunch.onLaunch,
+    onStop: () => void actions.stopCodex(),
+    onRestart: () => void actions.restart(),
+  };
+  /**
+   * 侧栏 Claude 行的播放键。读一次 claude_local_status（进程 + 证书探测，比较重，不做轮询），
+   * 动作成功后再读一次；失败交给现有的 notice 机制提示。
+   */
+  const refreshClaudeLocalRun = async () => {
+    try {
+      const result = await invoke<CommandResult<ClaudeLocalStatus>>("claude_local_status");
+      if (result.status !== "ok") return;
+      claudeLocalMemo.status = result;
+      setClaudeLocalRun(result);
+    } catch {
+      // 读不到就保持上次状态：按钮照常可点，真正的失败由动作本身报出来。
+    }
+  };
+  const claudeLocalRunAction = async (action: "launch" | "stop") => {
+    if (claudeLocalRunBusy) return;
+    setClaudeLocalRunBusy(true);
+    try {
+      const result = await invoke<CommandResult<ClaudeLocalStatus>>("claude_local_action", { action });
+      if (result.status === "ok") {
+        claudeLocalMemo.status = result;
+        setClaudeLocalRun(result);
+      } else {
+        await actions.showMessage(t("Claude 本地模式"), result.message, "failed");
+        await refreshClaudeLocalRun();
+      }
+    } catch (error) {
+      await actions.showMessage(t("Claude 本地模式"), stringifyError(error), "failed");
+    } finally {
+      setClaudeLocalRunBusy(false);
+    }
+  };
+  useEffect(() => {
+    void refreshClaudeLocalRun();
+    // 只在 App 挂载时探测一次；Claude 本地模式的状态变化由动作和页面自己维护。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const claudeRunStatus = claudeLocalRun?.status === "ok" ? claudeLocalRun : null;
+  /** 代理活着，或者 Claude 还挂在我们的代理端口上：两种情况都算「在跑」，按钮该是停止。 */
+  const claudeAttached = Boolean(claudeRunStatus?.running || claudeRunStatus?.localProcess);
+  const claudeRun = {
+    running: claudeAttached,
+    busy: claudeLocalRunBusy,
+    unavailableReason: !claudeRunStatus
+      ? null
+      : !claudeRunStatus.supported
+        ? t("未检测到支持的 Claude Desktop")
+        : claudeRunStatus.claudeRunning && !claudeAttached
+          ? t("Claude 正在运行，请先完全退出，再从 Codex++ 启动")
+          : claudeRunStatus.config?.enabled && !claudeRunStatus.nodeAvailable
+            ? t("缺少 Node.js，无法启动本地服务")
+            : null,
+    onStart: () => void claudeLocalRunAction("launch"),
+    onStop: () => void claudeLocalRunAction("stop"),
+  };
+  // Codex 专属页面提供启动入口。
+  const onCodexPage = routeTool(route) === "codex";
+  const activeToolName = toolEntries.find((entry) => entry.id === activeTool)?.name ?? t("当前 Agent");
+  // MCP 页的条目：设置里的条目叠上 live config.toml 的启停状态。只在两者变化时重算，免得每次渲染都给 McpPage 一个新数组。
+  const mcpPageEntries = useMemo(() => {
+    const entries = contextEntriesWithLiveEntries(settingsForm, liveContextEntries);
+    return contextEntriesByKind(entries, "mcp");
+  }, [settingsForm, liveContextEntries]);
+  // 「Codex 插件」页「本机配置」：config.toml 里的 [plugins.*] 条目（原来在 MCP 页的「管理插件配置」里）。
+  const pluginConfigEntries = useMemo(
+    () => contextEntriesByKind(contextEntriesWithLiveEntries(settingsForm, liveContextEntries), "plugin"),
+    [settingsForm, liveContextEntries],
+  );
+  const hiddenSidebarAgents = useMemo(
+    () => normalizeHiddenSidebarAgents(settingsForm.hiddenSidebarAgents),
+    [settingsForm.hiddenSidebarAgents],
+  );
+  const visibleToolEntries = useMemo(
+    () => filterVisibleSidebarTools(toolEntries, hiddenSidebarAgents),
+    [toolEntries, hiddenSidebarAgents],
+  );
+  // 当前选中的 Agent 被用户隐藏时，自动切回第一个可见 Agent；若停在它的专属页且不在设置模式下，回到首页。
+  useEffect(() => {
+    if (!hiddenSidebarAgents.includes(activeTool as never)) return;
+    setActiveTool(visibleActiveTool(activeTool, hiddenSidebarAgents));
+    if (!settingsModeRoutes.has(route) && routeTool(route) === activeTool) {
+      void navigate("home");
+    }
+    // navigate 每次渲染都是新函数，只在隐藏集合或当前工具变化时纠偏。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTool, hiddenSidebarAgents, route]);
+
+  const gatewaySnapshot = useSyncExternalStore(subscribeGatewayState, getGatewayState, getGatewayState);
+  const connectedSkillAgents = useMemo(() => connectedAgents(gatewaySnapshot.payload), [gatewaySnapshot.payload]);
+  const [managementAgents, setManagementAgents] = useState<ManagementAgent[]>([]);
+  const [bindingsRevision, setBindingsRevision] = useState(0);
+  const bindingsChanged = async (agents: ManagementAgent[]) => {
+    const page = await import("./SkillsPage");
+    page.invalidateSkillBindings();
+    setBindingsRevision(current => current + 1);
+    updateManagementAgents(agents);
+  };
+  const updateManagementAgents = (agents: ManagementAgent[]) => {
+    registerManagementAgents(agents);
+    setManagementAgents(agents);
+  };
+  const managingAgents = route === "context" || route === "skills";
+  const { installers, drawer: installerDrawer } = useSkillInstallers(actions.showMessage, () => {
+    void actions.refreshLiveContextEntries();
+    void actions.refreshRelayFiles();
+  });
+  useEffect(() => {
+    if (managingAgents) installers.discover();
+    else installers.close();
+  }, [managingAgents, mcpPageEntries]);
+  useEffect(() => {
+    if (!managingAgents) return;
+    let active = true;
+    void invoke<ManagementAgent[]>("list_management_agents").then(agents => {
+      if (active) updateManagementAgents(agents);
+    }, error => {
+      if (active) {
+        updateManagementAgents([]);
+        void actions.showMessage(t("读取 Agent 列表失败"), stringifyError(error), "failed");
+      }
+    });
+    return () => { active = false; };
+  }, [managingAgents]);
+  useEffect(() => {
+    if (route !== "context") return;
+    void import("./SkillsPage").then(page => page.preloadSkillOverview())
+      .catch(error => console.warn("预读本地 Skills 失败", error));
+  }, [route]);
+  // Grok 的会话页签仍跟随本地服务；MCP 和 Skills 使用各自的列设置。
+  const grokVisible = Boolean(gatewaySnapshot.payload?.agents?.some((item) => item.agent === "grok" && item.enabled));
+
+  // 会话页当前选中的 Agent 页签被用户隐藏时，回退到第一个可见的 Agent 页签。
+  useEffect(() => {
+    const visibleTabs = filterVisibleSessionAgents(["codex", "claude", "grok"] as const, hiddenSidebarAgents, grokVisible);
+    if (sessionTab === "chatgpt" && visibleTabs.includes("codex")) return;
+    const nextTab = resolveVisibleSessionTab<SessionTab>(sessionTab, visibleTabs);
+    if (nextTab !== sessionTab) setSessionTab(nextTab);
+  }, [hiddenSidebarAgents, grokVisible, sessionTab]);
+
+  // 停在不属于当前 Agent 的页面上：回到当前 Agent 的落脚页。
+  useEffect(() => {
+    const currentRoute = routes.find((candidate) => candidate.id === route);
+    if (currentRoute?.tools && !pageVisibleForTool(currentRoute, activeTool)) void navigate(agentHomeRoute[activeTool] ?? "relay");
+    // navigate 每次渲染都是新函数，只在页面或 Agent 变化时检查。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, activeTool]);
+
+  // ⌘K：页面、各 Agent 的页面和常用操作。非当前 Agent 的页面会先切到那个 Agent。
+  const paletteCommands: PaletteCommand[] = [];
+  const routeCommand = (routeId: Route, group: string, run: () => void, keywords = ""): PaletteCommand | null => {
+    const item = routes.find((candidate) => candidate.id === routeId);
+    if (!item) return null;
+    if (item.tools && !pageVisibleForTool(item, activeTool)) return null;
+    const Icon = item.icon;
+    return { id: `${group}:${routeId}`, group, label: item.label, keywords: `${routeId} ${keywords}`, icon: <Icon className="h-4 w-4" />, run };
+  };
+  const pushCommand = (command: PaletteCommand | null) => { if (command) paletteCommands.push(command); };
+  // 分组按顺序出标题：「全局管理」几项连在一起（首页打头），「本地服务」的三页排在它后面。
+  pushCommand(routeCommand("home", t("全局管理"), () => void navigate("home"), "home ads 推荐 赞助"));
+  managementNavigationRoutes.forEach((routeId) => pushCommand(routeCommand(routeId, t("全局管理"), () => void navigate(routeId))));
+  pushCommand(routeCommand("requestLog", t("全局管理"), () => void navigate("requestLog"), "usage requests"));
+  gatewayNavigationRoutes.forEach((routeId) => pushCommand(routeCommand(routeId, t("本地服务"), () => void navigate(routeId), "gateway 网关 本地服务 overview topology 总览 拓扑")));
+  for (const tool of visibleToolEntries.filter((entry) => entry.switchable)) {
+    agentRoutes(tool.id).forEach((routeId) => pushCommand(routeCommand(routeId, tool.name, () => void switchTool(tool.id, routeId), tool.id)));
+  }
+  // 设置的各个分类（含缓存清理、Computer Use 等设置模式里的页面）都能搜到：「更新」「日志」「配置体检」……
+  // 网关设置已在「网关」一组里，不重复列。
+  const paletteRoutes = new Set(paletteCommands.map((command) => command.id.slice(command.id.indexOf(":") + 1)));
+  for (const entry of settingsNavEntries(toolEntries.some((tool) => tool.id === "codex" && tool.switchable))) {
+    if (entry.route !== "settings" && paletteRoutes.has(entry.route)) continue;
+    const Icon = entry.icon;
+    paletteCommands.push({
+      id: `settings:${entry.key}`,
+      group: t("设置"),
+      label: entry.label,
+      keywords: `settings ${entry.route} ${entry.key} ${entry.keywords ?? ""}`,
+      icon: <Icon className="h-4 w-4" />,
+      run: () => {
+        if (entry.sections) setSettingsSections(entry.sections);
+        void navigate(entry.route);
+      },
+    });
+  }
+  extensionPages.filter((page) => page.nav).forEach((page) => paletteCommands.push({
+    id: `extension:${page.key}`,
+    group: t("拓展"),
+    label: page.title,
+    keywords: `extension ${page.key}`,
+    icon: <AppWindow className="h-4 w-4" />,
+    run: () => openExtensionPage(page.key),
+  }));
+  paletteCommands.push(
+    {
+      id: "action:codex",
+      group: t("操作"),
+      label: codexAppRunning ? t("重启 Codex") : t("启动 Codex"),
+      keywords: "codex restart launch",
+      icon: <Rocket className="h-4 w-4" />,
+      run: () => void (codexAppRunning ? actions.restart() : actions.launch()),
+    },
+    { id: "action:theme", group: t("操作"), label: theme === "dark" ? t("切换到浅色") : t("切换到深色"), keywords: "theme", icon: theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />, run: actions.toggleTheme },
+    // 界面语言切到明确目标，不再二元互切：三个语言各一条动作。
+    { id: "action:language:zh", group: t("操作"), label: t("切换到简体中文"), keywords: "language 中文 chinese", icon: <Languages className="h-4 w-4" />, run: () => void setLanguage("zh") },
+    { id: "action:language:zh-tw", group: t("操作"), label: t("切换到繁体中文"), keywords: "language 中文 chinese traditional", icon: <Languages className="h-4 w-4" />, run: () => void setLanguage("zh-TW") },
+    { id: "action:language:en", group: t("操作"), label: t("切换到英文"), keywords: "language english", icon: <Languages className="h-4 w-4" />, run: () => void setLanguage("en") },
+  );
+
+  // 标题：Agent 自己的页面用 Agent 名字（页面在下面的胶囊里），设置模式用分类名，其余用页面名。
+  const settingsEntries = settingsNavEntries(true);
+  const settingsEntryKey = settingsModeRoutes.has(route) ? activeSettingsEntry(settingsEntries, route, settingsSections) : null;
+  const agentPageGroups = agentTabGroups(navigationSections, routeTool, activeTool).flatMap((entry) => entry.routes);
+  const onAgentPage = !isGlobalPage && !settingsModeRoutes.has(route) && agentPageGroups.length > 1;
+  const pageTitle = route === "extension"
+    ? activeExtensionPage?.title ?? t("拓展页面")
+    : settingsEntryKey
+      ? settingsEntries.find((entry) => entry.key === settingsEntryKey)?.label ?? routeTitle(route)
+      : customizeRoutes.includes(route)
+        ? t("工具与提示词")
+        : onAgentPage
+          ? routeTitle(route)
+          : isLocalServiceRoute(route)
+            ? t("本地服务")
+            : routeTitle(navAliasRoute[route] ?? route);
+
+  // 启动引导：两步向导挂在这里（切到设置模式也不卸载），进度卡投到侧栏底部（参照 Cursor 的 Getting Started 卡片）。
+  const onboardingSetup = setupOpen && !setupChecking ? (
+          <OnboardingSetup
+            key={setupRun}
+            open={wizardOpen}
+            onOpenChange={setWizardOpen}
+            cardSlot={setupSlot}
+            relaySettings={settings ? normalizeSettings(settings.settings) : null}
+            codexInstalled={overview ? overview.codex_app.status === "found" : null}
+            codexRunning={codexAppRunning}
+            launchPending={launchPending}
+            codexEnhancementsEnabled={hasCodexEnhancements(settings)}
+            onDismiss={closeSetup}
+            onTour={() => { setWizardOpen(false); setTourOpen(true); }}
+            onNavigate={(target, agent) => { if (agent) void switchTool(agent, target); else void navigate(target); }}
+            onAddProvider={() => { setAddDirectProviderRequested(true); void switchTool("codex", "relay"); }}
+            onLaunch={() => codexAppRunning ? restart() : launch()}
+          />
+        ) : null;
+
+  const gatewayNavValue = useMemo(
+    () => ({ openModelGroups: () => void navigateRef.current("gatewayRouting") }),
+    [],
+  );
 
   return (
+    <GatewayNavContext.Provider value={gatewayNavValue}>
+    <OpenAgentConfig.Provider value={(target) => { if (target.agent === "codex") setRelayCommonOpen(true); else setConfigTarget(target); }}>
     <div className={`shell ${theme}`}>
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">C++</div>
-          <div className="brand-copy">
-            <div className="brand-title-row">
-              <div className="brand-title">Codex++</div>
-              {hasUpdate ? (
-                <button
-                  className="update-dot"
-                  onClick={() => {
-                    setRoute("about");
-                    void checkUpdate(false);
-                  }}
-                  title={tf("发现新版本 {0}", [update?.latestVersion ?? ""])}
-                  type="button"
-                >
-                  <CircleArrowUp className="h-4 w-4" aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-            <div className="brand-subtitle">{t("管理控制台")}</div>
-          </div>
-        </div>
-        <nav className="nav">
-          {routes.map((item) => {
-            const Icon = item.icon;
-            return (
-            <button
-              className={`nav-item ${route === item.id ? "active" : ""}`}
-              key={item.id}
-              onClick={() => void navigate(item.id)}
-              title={item.label}
-              type="button"
-            >
-              <span className="nav-icon">
-                <Icon className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <span className="nav-label">{item.label}</span>
-              {item.badge ? <span className="nav-badge">{item.badge}</span> : null}
-            </button>
-          );
-          })}
-        </nav>
-      </aside>
+      <AppSidebar
+        setupSlotRef={setSetupSlot}
+        tools={visibleToolEntries}
+        activeTool={activeTool}
+        route={route}
+        theme={theme}
+        version={overview?.current_version ?? update?.currentVersion ?? ""}
+        onOpenAgent={(toolId, destination) => void switchTool(toolId, destination ?? agentEntryRoute(toolId))}
+        onNavigate={(next) => void navigate(next)}
+        extensionPages={extensionPages}
+        activeExtensionKey={route === "extension" ? extensionPageKey : null}
+        onOpenExtensionPage={openExtensionPage}
+        onToggleTheme={actions.toggleTheme}
+        onOpenPalette={() => setPaletteOpen(true)}
+        pendingUpdateVersion={update?.latestVersion && updateNotifications.current.shouldRemind(update) ? update.latestVersion : null}
+        pendingUpdateReady={Boolean(update?.updateAvailable && update.latestVersion && (update.downloaded || (updateDownload?.version === update.latestVersion && updateDownload.state === "ready")))}
+        pendingUpdateProgress={update?.latestVersion && updateDownload?.version === update.latestVersion && updateDownload.state === "downloading" ? (updateDownload.percent ?? -1) : null}
+        onOpenUpdate={() => { if (update) setUpdatePrompt(update); }}
+        settingsSections={settingsSections}
+        onOpenSettings={(next, sections) => {
+          if (sections) setSettingsSections(sections);
+          // 设置页里切分类只换显示的卡片，不再整页重读；各分类的数据在显示时读（见下方 effect）。
+          if (next !== route) void navigate(next);
+        }}
+        onExitSettings={() => void navigate(safeReturnRoute(lastMainRoute.current, hiddenSidebarAgents))}
+        codexRun={codexRun}
+        claudeRun={claudeRun}
+      />
+      <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} open={paletteOpen} />
+      {onboardingSetup}
+      {legacyDisconnectOpen ? (
+        <AgentDisconnectDialog
+          agent={{ agent: "codex", name: "Codex" }}
+          busy={disconnectBusy}
+          onApply={async (previewToken) => {
+            setDisconnectBusy(true);
+            try {
+              const result = await invoke<GatewayResult>("disable_gateway_binding", { agent: "codex", previewToken });
+              await showNotice(result.status === "ok" ? t("已断开本地服务") : t("断开失败"), result.message, result.status === "ok" ? "ok" : "failed");
+              await refreshSettings(true);
+              if (result.status === "ok") await switchAfterDisconnect();
+              return result.status === "ok";
+            } catch (error) {
+              await showNotice(t("断开失败"), String(error), "failed");
+              return false;
+            } finally {
+              setDisconnectBusy(false);
+            }
+          }}
+          // 没法逐项预览时（接入前没留下实时存档）：确认后完整切换到预览里写明的直连供应商。
+          onFullSwitch={async (previewToken) => {
+            setDisconnectBusy(true);
+            try {
+              const result = await invoke<GatewayResult>("disable_gateway_binding_full_switch", { agent: "codex", previewToken });
+              publishGatewayPayload(result);
+              await showNotice(result.status === "ok" ? t("已断开本地服务") : t("断开失败"), result.message, result.status === "ok" ? "ok" : "failed");
+              await refreshSettings(true);
+              if (result.status === "ok") await switchAfterDisconnect();
+              return result.status === "ok";
+            } catch (error) {
+              await showNotice(t("断开失败"), String(error), "failed");
+              return false;
+            } finally {
+              setDisconnectBusy(false);
+            }
+          }}
+          onClose={() => {
+            legacyDisconnectThen.current = null;
+            setLegacyDisconnectOpen(false);
+          }}
+          onAddDirectProvider={() => setAddDirectProviderRequested(true)}
+        />
+      ) : null}
+      {tourOpen && !wizardOpen ? <Suspense fallback={null}><OnboardingTour onClose={closeTour} /></Suspense> : null}
       <main className="workspace">
-        <header className="topbar" key={`topbar-${route}`}>
-          <div>
-            <h1>{routeTitle(route)}</h1>
-            <p>{routeSubtitle(route)}</p>
-          </div>
-          <div className="topbar-actions">
-            <Button
-              onClick={() => toggleLanguage()}
-              size="icon"
-              title={getLanguage() === "en" ? t("切换到中文") : t("切换到英文")}
-              variant="outline"
-            >
-              <Languages className="h-4 w-4" />
-            </Button>
-            <Button
-              onClick={actions.toggleTheme}
-              size="icon"
-              title={theme === "dark" ? t("切换到浅色") : t("切换到深色")}
-              variant="outline"
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
-            <Button onClick={() => void actions.restart()} title={t("重启 Codex++")} variant="outline">
-              <Rocket className="h-4 w-4" />
-              {t("重启 Codex++")}
-            </Button>
-            <Button onClick={() => void actions.refreshCurrent()} size="icon" title={t("刷新当前页面")} variant="outline">
-              <RefreshCw className="h-4 w-4" />
-            </Button>
-          </div>
-        </header>
-        <section className="screen" key={route}>
-          {route === "overview" ? (
-            <OverviewScreen
-              overview={overview}
-              pluginMarketplaceProgress={pluginMarketplaceProgress}
-              actions={actions}
-            />
+        {relayCommonOpen ? (
+          <RelayCommonConfigScreen
+            onSave={saveCommonTemplate}
+            onDirtyChange={dirty => { relayCommonDirty.current = dirty; }}
+            onBack={() => { relayCommonDirty.current = false; setRelayCommonOpen(false); }}
+          />
+        ) : null}
+        {/* 「请求」页的铺满布局（页签下面的日志卡占满剩余高度、整页不滚动）只给内置页面：拓展页面照普通页面排。
+            切回内置页面时页签下面多一条「使用拓展页面」横幅，has-override-banner 给它单独留一行。 */}
+        <section
+          className={`screen ${isManagementScreen ? "management-screen" : ""} ${route === "requestLog" && !shownExtensionPage ? "request-log-screen" : ""} ${restorableOverride ? "has-override-banner" : ""}`.trim()}
+          style={relayCommonOpen ? { display: "none" } : undefined}
+          data-settings-mode={settingsModeRoutes.has(route) ? "true" : undefined}
+          key={route}
+          // 滚动后给吸顶的标题行加一条分隔线（macOS 无标题栏时标题行吸顶）；直接改 DOM 属性，不触发重渲染。
+          onScroll={(event) => event.currentTarget.toggleAttribute("data-scrolled", event.currentTarget.scrollTop > 4)}
+        >
+          {/* macOS 没有系统标题栏时，这一行就是标题栏：空白处可拖动窗口、双击缩放（按钮不受影响）。 */}
+          <header className="cx-page-head" data-tauri-drag-region="deep">
+            <div className="cx-page-title">
+              <h1 title={route === "extension" ? undefined : routeSubtitle(navAliasRoute[route] ?? route)}>{pageTitle}</h1>
+            </div>
+            <div className="topbar-actions">
+              {/* data-topbar-actions：页面级操作的挂载点（TopbarActions / PageHeader），Claude 页把原版启动按钮 portal 进来。 */}
+              <div className="topbar-page-actions" data-topbar-actions />
+              {/* 「启动 / 重启 Codex」：只在 Codex 的页面里放在标题右侧（#2744 / #2745）；
+                  其它页面靠侧栏 Codex 行常驻的播放键启动，停止也在那里。 */}
+              {onCodexPage ? <CodexLaunchButton className="topbar-codex-launch" size="sm" state={codexLaunch} /> : null}
+            </div>
+          </header>
+          {/* Agent 的页面在侧栏里它那一行下面。 */}
+          <CustomizeTabs activeTool={activeTool} onNavigate={(next) => void navigate(next)} route={route} />
+          {/* 「用量」「本地服务」的页签条和上面的胶囊一样放在页面内容之外：其中一页被拓展顶替时页签条照常显示，
+              同组的其它页还能直接切过去；「此页由拓展提供 / 查看内置页面」的横幅跟着页面，在页签条下面。 */}
+          {route === "gatewayUsage" || route === "requestLog" ? <UsageTabs onChange={(next) => void navigate(next)} value={route} /> : null}
+          {isLocalServiceRoute(route) ? <LocalServiceTabs onChange={(next) => void navigate(next)} value={route} /> : null}
+          {restorableOverride ? (
+            <div className="extension-page-banner">
+              <span>{tf("拓展「{0}」提供了这一页的替代页面", [restorableOverride.title])}</span>
+              <Button size="sm" variant="ghost" onClick={() => setBuiltinPagesShown((current) => { const next = new Set(current); next.delete(route); return next; })}>{t("使用拓展页面")}</Button>
+            </div>
           ) : null}
+          {/* 按需加载的页面在这里等代码到位；不常用的页面才走这里，常用页不受影响。 */}
+          {/* 某一页渲染出错时只兜住这一页：侧栏和其它页照常能用，换页自动恢复。 */}
+          <PageErrorBoundary resetKey={route}>
+          <Suspense fallback={<PageFallback />}>
+          {extensionPageView ?? (<>
+          {/* 「Codex 连接」一页：连接方式（经网关 / 直连）+ 直连供应商（可加入共享供应商）+ 高级（原「旧版代理设置」）。
+              旧入口 relayEnvironment 在 navigate 里换成这一页并展开「高级」。 */}
           {route === "relay" ? (
             <RelayScreen
+              addDirectProviderRequested={addDirectProviderRequested}
+              onRequestedProviderOpened={() => setAddDirectProviderRequested(false)}
+              initialEditRelayId={editCodexRelayId}
+              onConsumedEditRelay={() => setEditCodexRelayId(null)}
               settings={settings}
               relayFiles={relayFiles}
               envConflicts={envConflicts}
               ccsProviders={ccsProviders}
               form={settingsForm}
-              onFormChange={setSettingsForm}
+              actions={actions}
+              onComputerUse={() => void navigate("computerUse")}
+              onOpenGateway={() => void navigate("gateway")}
+              onManageGroups={() => void navigate("gatewayRouting")}
+              onConnectGateway={() => void connectCodexGateway()}
+              sharedConnecting={codexConnecting}
+              onDisconnectGateway={(then) => {
+                legacyDisconnectThen.current = then ?? null;
+                setLegacyDisconnectOpen(true);
+              }}
+              onSwitchDirectFromGateway={(profileId) => void switchDirectFromGateway(profileId)}
+              onSwitchChatgptDirect={(accountRef, accountName) => void switchChatgptDirect(accountRef, accountName)}
+              advancedOpen={relayAdvancedOpen}
+              connection={(
+                <LegacyRelayGatewayHint
+                  form={settingsForm}
+                  connecting={codexConnecting}
+                  onConnect={() => void connectCodexGateway()}
+                  onDisconnect={() => setLegacyDisconnectOpen(true)}
+                  onManageAgents={() => void navigate("gateway")}
+                  onOpenGateway={() => void navigate("gateway")}
+                />
+              )}
+              advanced={(
+                <ProxySettingsScreen
+                  dirty={settingsDirty}
+                  form={settingsForm}
+                  relayEnvironment={relayEnvironment}
+                  onFormChange={setSettingsForm}
+                  actions={actions}
+                />
+              )}
+            />
+          ) : null}
+          {route === "multiLaunch" ? (
+            <CodexMultiLaunchScreen
+              form={settingsForm}
+              relayFiles={relayFiles}
+              onOpenRelay={() => void navigate("relay")}
               actions={actions}
             />
           ) : null}
-          {route === "sessions" ? (
-            <SessionsScreen
-              settings={settings}
-              form={settingsForm}
+          {route === "requestLog" ? (
+            <RequestLogScreen
+              initialAgent={requestLogAgentFilter}
+              initialFocus={requestLogFocus}
+              onConsumeInitialAgent={() => { setRequestLogAgentFilter("all"); setRequestLogFocus({}); }}
+            />
+          ) : null}
+          {route === "claude" ? (
+            <ClaudeLocalizationScreen
+              notify={actions.showMessage}
+              onNavigate={(next) => void navigate(next)}
+              onLocalStatus={(status) => {
+                // 页面里启动 / 停止后，侧栏 Claude 行的播放键立刻跟着变，不用轮询。
+                claudeLocalMemo.status = status;
+                setClaudeLocalRun((current) => (sameClaudeRunState(current, status) ? current : status));
+              }}
+            />
+          ) : null}
+          {route === "claudePatch" ? <ClaudeLocalizationScreen mode="patch" onNavigate={(next) => void navigate(next)} /> : null}
+          {/* Claude Code 与 Claude Desktop 的独立供应商页：各自管自己的开关、模型组与默认模型。 */}
+          {route === "claudeProviders" || route === "claudeDesktopProviders" ? (
+            <div className="claude-localization-page cx-page">
+              <ClaudeProviders
+                agent={route === "claudeDesktopProviders" ? "claude-desktop" : "claude"}
+                notify={actions.showMessage}
+                onEditCodexProvider={(relayId) => {
+                  setEditCodexRelayId(relayId);
+                  void switchTool("codex", "relay");
+                }}
+                onManageGroups={() => void navigate("gatewayRouting")}
+              />
+            </div>
+          ) : null}
+          {/* Codex 页签是完整的会话管理，其余页签是各 Agent 的会话列表。 */}
+          {route === "sessions" ? <SessionAgentTabs hiddenAgents={hiddenSidebarAgents} onChange={setSessionTab} showGrok={grokVisible} value={sessionTab} /> : null}
+          {route === "sessions" && sessionTab !== "codex" ? (
+            <div className="mg-page gateway-page">
+              <div className="mg-content gw-content">
+                {sessionTab === "chatgpt" ? <ChatGptHistory key={historyScope} openUrl={openExternalUrl} /> : (
+                  <SessionsView agent={sessionTab} hiddenAgents={hiddenSidebarAgents} notify={actions.showMessage} showGrok={grokVisible} />
+                )}
+              </div>
+            </div>
+          ) : null}
+          {route === "sessions" && sessionTab === "codex" ? (
+            <ProjectSessionPage
               sessions={localSessions}
-              providerSyncProgress={providerSyncProgress}
-              providerSyncTargets={providerSyncTargets}
-              selectedProviderSyncTarget={selectedProviderSyncTarget}
-              onFormChange={setSettingsForm}
-              actions={actions}
+              initialFilter={localSessionFilter.current}
+              onRefresh={(offset, filter) => actions.refreshLocalSessions(false, offset ?? 0, filter)}
+              onFilterChange={updateLocalSessionFilter}
+              onDelete={actions.deleteLocalSession}
+              onDeleteMany={actions.deleteLocalSessions}
+              onArchiveMany={actions.archiveLocalSessions}
+              onListProjectSessions={actions.listProjectSessions}
+              onListSourceGroupSessions={listSourceGroupSessions}
+              onListSourcePage={listSessionSourcePage}
+              sourceRules={settingsForm.sessionSourceRules ?? []}
+              retentionPolicies={settingsForm.sessionRetentionPolicies ?? []}
+              settingsRevision={settingsForm.revision}
+              onSaveSourceRules={saveSessionSourceRules}
+              onSaveRetentionPolicy={saveSessionRetentionPolicy}
+              onPickFolder={async (title) => {
+                try {
+                  const selected = await open({ directory: true, multiple: false, title });
+                  return typeof selected === "string" && selected.trim() ? selected : null;
+                } catch (error) {
+                  showNotice(t("移动会话"), stringifyError(error), "failed");
+                  return null;
+                }
+              }}
+              onRelocated={async (message, ok) => {
+                showNotice(t("移动会话"), message, ok ? "ok" : "failed");
+                await actions.refreshLocalSessions(true, localSessions?.offset ?? 0);
+              }}
+              repairPanel={<SessionRepairPanel dirty={settingsDirty} form={settingsForm} providerSyncProgress={providerSyncProgress}
+                sessionIndexRepairActive={sessionIndexRepairActive} sessionIndexRepairReport={sessionIndexRepairReport}
+                sessionIndexRepairReportError={sessionIndexRepairReportError} providerSyncTargets={providerSyncTargets}
+                selectedProviderSyncTarget={selectedProviderSyncTarget} onFormChange={setSettingsForm} actions={actions} />}
             />
           ) : null}
           {route === "context" ? (
-            <ContextScreen
-              form={settingsForm}
-              liveEntries={liveContextEntries}
-              relayFiles={relayFiles}
-              onFormChange={setSettingsForm}
-              actions={actions}
+            <McpPage
+              imageSettingsRequested={imageSettingsRequested}
+              onImageRequestHandled={() => setImageSettingsRequested(false)}
+              entries={mcpPageEntries}
+              installers={installers}
+              managementAgents={managementAgents}
+              onManagementAgentsChange={bindingsChanged}
+              connected={connectedSkillAgents}
+              onSave={(kind, id, body) => actions.applyContextEntry(settingsForm, kind, id, body)}
+              onDelete={(entry) => actions.applyContextEntry(settingsForm, entry.kind, entry.id, null)}
+              onRefresh={async () => { await Promise.all([actions.refreshLiveContextEntries(), actions.refreshRelayFiles()]); }}
+              onImport={async (json) => {
+                const next = await actions.importMcpServersJson(settingsForm, json);
+                if (!next) return false;
+                const synced = await actions.syncLiveContextEntries(next, true);
+                return Boolean(synced && isSuccessStatus(synced.status));
+              }}
+              notify={actions.showMessage}
             />
           ) : null}
-          {route === "enhance" ? (
+          {route === "skills" ? <SkillsPage key={bindingsRevision} managementAgents={managementAgents} onManagementAgentsChange={bindingsChanged} notify={actions.showMessage} connected={connectedSkillAgents} installers={installers} /> : null}
+          {route === "prompts" ? <PromptsPage notify={(message) => void actions.showMessage(t("提示词"), message, "ok")} /> : null}
+          {route === "weixin" ? (
+            <WeixinConnectScreen
+              form={settingsForm}
+              status={weixinStatus}
+              qr={weixinQr}
+              sessions={localSessions?.sessions ?? []}
+              onFormChange={setSettingsForm}
+              autoSave={<SettingsAutoSave dirty={settingsDirty} form={settingsForm} actions={actions} />}
+              onQrLogin={() => void beginWeixinQrLogin()}
+              onStart={() => void startWeixinConnect()}
+              onStop={() => void stopWeixinConnect()}
+              onChooseWorkDir={() => void chooseWeixinPath("workDir")}
+              onChooseCodexPath={() => void chooseWeixinPath("codexPath")}
+              onUseDesktopCodexCli={() => void useDesktopCodexCli()}
+              onOpenQr={(url) => void openExternalUrl(url)}
+              onCopyQr={(url) => void copyText(url, t("微信登录链接已复制。"))}
+            />
+          ) : null}
+          {/* 旧的 dreamSkin 路由（皮肤急救）并进了「启动急救」页；navigate 会把它改写成 enhance，这里兜底。 */}
+          {route === "enhance" || route === "dreamSkin" ? (
             <EnhanceScreen
+              dirty={settingsDirty}
               form={settingsForm}
-              pluginMarketplaceProgress={pluginMarketplaceProgress}
-              remotePluginMarketplace={remotePluginMarketplace}
-              remotePluginMarketplaceProgress={remotePluginMarketplaceProgress}
               onFormChange={setSettingsForm}
-              actions={actions}
-            />
-          ) : null}
-          {route === "zedRemote" ? (
-            <ZedRemoteScreen projects={zedRemoteProjects} form={settingsForm} onFormChange={setSettingsForm} actions={actions} />
-          ) : null}
-          {route === "userScripts" ? <UserScriptsScreen settings={settings} market={scriptMarket} actions={actions} /> : null}
-          {route === "maintenance" ? (
-            <MaintenanceScreen
-              overview={overview}
-              watcher={watcher}
               settings={settings}
-              launchForm={launchForm}
-              onLaunchFormChange={setLaunchForm}
-              removeOwnedData={removeOwnedData}
-              onRemoveOwnedDataChange={setRemoveOwnedData}
+              launchPending={launchPending}
+              skinRestartPending={dreamSkinRestartPending}
               actions={actions}
             />
           ) : null}
-          {route === "about" ? (
-            <AboutScreen
-              overview={overview}
-              update={update}
-              updateInstallProgress={updateInstallProgress}
-              logs={logs}
-              diagnostics={diagnostics}
-              actions={actions}
+          {route === "userScripts" ? <UserScriptsScreen host="codex" settings={settings} market={scriptMarket} onOpenRescue={() => void navigate("enhance")} onOpenPluginMarket={() => void switchTool("codex", "pluginMarket")} onOpenClaude={() => void switchTool("claude-desktop", "claude")} actions={actions} managerPages={extensionPages} managerPageConflicts={pageOverrideConflicts} /> : null}
+          {route === "claudeExtensions" ? <UserScriptsScreen host="claude" settings={settings} market={scriptMarket} onOpenRescue={() => void navigate("enhance")} onOpenPluginMarket={() => void switchTool("codex", "pluginMarket")} onOpenClaude={() => void switchTool("claude-desktop", "claude")} actions={actions} managerPages={extensionPages} managerPageConflicts={pageOverrideConflicts} /> : null}
+          {route === "pluginMarket" ? (
+            <PluginMarketScreen
+              configEntries={pluginConfigEntries}
+              onInstalledChanged={() => void actions.refreshLiveContextEntries()}
+              onOpenExtensions={() => void navigate("userScripts")}
+              onSaveConfig={(id, body) => actions.applyContextEntry(settingsForm, "plugin", id, body)}
             />
+          ) : null}
+          {route === "home" ? (
+            <HomeScreen
+              ads={ads}
+              actions={actions}
+              tools={visibleToolEntries}
+              codexRunning={codexAppRunning}
+              launchPending={launchPending}
+              onLaunchCodex={() => void (codexAppRunning ? restart() : launch())}
+              onNavigate={(next) => void navigate(next)}
+              onOpenAgent={(agent, destination) => void switchTool(agent, destination ?? agentEntryRoute(agent))}
+              autoTakeover={autoTakeover}
+              autoTakeoverOn={settings ? autoTakeoverOn : null}
+              watcherEnabled={watcher ? Boolean(watcher.enabled) : null}
+            />
+          ) : null}
+          {route === "agentCache" ? <AgentCachePanel /> : null}
+          {route === "agentCollaboration" ? <AgentCollaborationPage /> : null}
+          {route === "computerUse" ? <ComputerUsePage /> : null}
+          {route === "remoteControl" ? <RemoteControlPage running={codexAppRunning} pending={launchPending} onConnect={() => codexAppRunning ? restart() : launch()} /> : null}
+          {route === "hub" ? (
+            <HubOverview
+              codex={{ running: codexAppRunning, providerName: toolEntries.find((entry) => entry.id === "codex")?.activeRelayName ?? null }}
+              notify={actions.showMessage}
+              onNavigate={(next) => void navigate(next)}
+              onOpenAgent={(agent) => void switchTool(agent, agentHomeRoute[agent] ?? "relay")}
+            />
+          ) : null}
+          {gatewayTabByRoute[route] ? (
+            <GatewayPage
+              onOpenImageSettings={() => { setImageSettingsRequested(true); void navigate("context"); }}
+              extraSettings={
+                // 这块和设置页同一个按需加载的模块：网关页已经显示出来了，等它时不再把整页换成占位。
+                <Suspense fallback={null}>
+                  <SharedServiceSettings
+                    autoSave={<SettingsAutoSave dirty={settingsDirty} form={settingsForm} actions={actions} />}
+                    embedded
+                    form={settingsForm}
+                    onFormChange={setSettingsForm}
+                    overview={overview}
+                  />
+                </Suspense>
+              }
+              extraSections={
+                <Suspense fallback={null}>
+                  <WebSearchSettingsPanel form={settingsForm} onFormChange={setSettingsForm} focusRequested={focusSearch} onFocused={() => setFocusSearch(false)} />
+                  <RequestRetrySettings form={settingsForm} onFormChange={setSettingsForm} />
+                </Suspense>
+              }
+              codexRun={codexRun}
+              notify={actions.showMessage}
+              onOpenCodexProviderSettings={(addDirectProvider) => {
+                if (addDirectProvider) setAddDirectProviderRequested(true);
+                void switchTool("codex", "relay");
+              }}
+              onManageProviders={(agent) => {
+                if (agent === "claude-desktop") void switchTool("claude-desktop", "claudeDesktopProviders");
+                else if (agent === "claude") void switchTool("claude", "claudeProviders");
+                else void switchTool("codex", "relay");
+              }}
+              onTabChange={(tab) => void navigate(gatewayRouteByTab[tab])}
+              tab={gatewayTabByRoute[route]}
+            />
+          ) : null}
+          {route === "agentSettings" ? (
+            // 设置与安装维护合在一页：左侧分类目录，右侧限宽列表。
+            <div className="settings-page codex-settings-page">
+              <div className="sectioned-body">
+                {/* 常用的在上：应用与入口、开机启动、自动接管；额外启动参数和手动启动收进最后的「高级」。 */}
+                <MaintenanceScreen
+                  overview={overview}
+                  launchPending={launchPending}
+                  watcher={watcher}
+                  autoTakeover={autoTakeover}
+                  settings={settings}
+                  launchForm={launchForm}
+                  onLaunchFormChange={setLaunchForm}
+                  actions={actions}
+                  advanced={(
+                    <AgentSettingsScreen
+                      dirty={settingsDirty}
+                      form={settingsForm}
+                      onFormChange={setSettingsForm}
+                      actions={actions}
+                    />
+                  )}
+                />
+              </div>
+            </div>
           ) : null}
           {route === "settings" ? (
-            <SettingsScreen settings={settings} theme={theme} form={settingsForm} onFormChange={setSettingsForm} actions={actions} />
+            // 设置与关于合在一页：左侧分类目录，右侧限宽。
+            <div className="settings-page app-settings-page">
+              {/* 一个分类一页：只渲染侧栏选中分类的卡片，日志、诊断、配置体检也只在显示时才读。 */}
+              <div className="sectioned-body">
+                <AppSettingsFocus focus={settingsFocus} onDone={() => setSettingsFocus(null)} />
+                <GlobalSettingsScreen
+                  sections={settingsSections}
+                  onOpenSetup={() => {
+                    // 重新走一遍启动引导：换 key 让向导从第一步开始；进度卡在主侧栏里，先回到进设置前的页面。
+                    setSetupRun((run) => run + 1);
+                    setSetupOpen(true);
+                    setWizardOpen(true);
+                    void navigate(safeReturnRoute(lastMainRoute.current, hiddenSidebarAgents));
+                  }}
+                  onOpenTour={() => {
+                    // 导览高亮的是主侧栏里的入口，设置模式的侧栏里没有：先回到进设置前的页面再开始，点了马上能看到。
+                    void navigate(safeReturnRoute(lastMainRoute.current, hiddenSidebarAgents));
+                    setTourOpen(true);
+                  }}
+                  dirty={settingsDirty}
+                  form={settingsForm}
+                  onFormChange={setSettingsForm}
+                  settings={settings}
+                  theme={theme}
+                  themePreference={themePreference}
+                  actions={actions}
+                  onOpenAgentSettings={() => void (async () => {
+                    if (activeTool !== "codex") await switchTool("codex");
+                    await navigate("agentSettings");
+                  })()}
+                />
+                <AboutScreen
+                  sections={settingsSections}
+                  form={settingsForm}
+                  onFormChange={setSettingsForm}
+                  overview={overview}
+                  update={update}
+                  updateSettingsPending={
+                    (settingsForm.updateChannel || "stable") !== (settings?.settings.updateChannel || "stable") ||
+                    (settingsForm.updateDownloadMirror ?? "") !== (settings?.settings.updateDownloadMirror ?? "")
+                  }
+                  updateDownload={updateDownload}
+                  updateInstallProgress={updateInstallProgress}
+                  logs={logs}
+                  diagnostics={diagnostics}
+                  actions={actions}
+                />
+              </div>
+            </div>
           ) : null}
+          </>)}
+          </Suspense>
+          </PageErrorBoundary>
         </section>
       </main>
+      {managingAgents && installerDrawer}
+      {updatePrompt && !wizardOpen && !tourOpen ? (
+        <UpdateDialog
+          update={updatePrompt}
+          downloaded={Boolean(updatePrompt.downloaded || (updateDownload?.version === updatePrompt.latestVersion && updateDownload?.state === "ready"))}
+          progress={updateInstallProgress}
+          onClose={closeUpdatePrompt}
+          onSkipVersion={() => {
+            if (updatePrompt.latestVersion) void skipUpdateVersion(updatePrompt.latestVersion);
+          }}
+          onMuteToday={() => {
+            updateNotifications.current.muteToday();
+            setUpdatePrompt(null);
+          }}
+          onUpdate={() => void performUpdate(updatePrompt)}
+          onOpenUrl={(url) => void openExternalUrl(url)}
+        />
+      ) : null}
+      {publishExtensionId ? (
+        <Suspense fallback={null}>
+          <ExtensionPublishDialog key={publishExtensionId} id={publishExtensionId} onClose={() => {
+            setPublishExtensionId("");
+            void refreshUserScriptInventory();
+          }} onOpenUrl={(url) => void openExternalUrl(url)} />
+        </Suspense>
+      ) : null}
       {notice ? (
         <NoticeDialog
           key={`${notice.title}-${notice.message}-${notice.status ?? ""}`}
@@ -2161,4710 +2603,75 @@ export function App() {
           onClose={() => setNotice(null)}
         />
       ) : null}
-      {confirmDialog ? (
-        <ConfirmDialog
-          confirm={confirmDialog}
-          onCancel={() => {
-            confirmDialog.resolve(false);
-            setConfirmDialog(null);
+      <AppDialogHost />
+      {configTarget ? <AgentConfigDialog key={configTarget.agent} {...configTarget} onClose={() => setConfigTarget(null)} /> : null}
+      {liveConflictDialog ? (
+        <LiveConflictDialog
+          profileName={liveConflictDialog.profileName}
+          onChoose={(choice) => {
+            liveConflictDialog.resolve(choice);
+            setLiveConflictDialog(null);
           }}
-          onConfirm={() => {
-            confirmDialog.resolve(true);
-            setConfirmDialog(null);
+        />
+      ) : null}
+      {sessionIndexCleanupDialog ? (
+        <SessionIndexCleanupDialog
+          request={sessionIndexCleanupDialog}
+          onCancel={() => {
+            sessionIndexCleanupDialog.resolve(null);
+            setSessionIndexCleanupDialog(null);
+          }}
+          onConfirm={(selectedIds) => {
+            sessionIndexCleanupDialog.resolve(selectedIds);
+            setSessionIndexCleanupDialog(null);
           }}
         />
       ) : null}
       {pendingProviderImport ? (
         <PendingProviderImportDialog
-          request={pendingProviderImport}
+          request={pendingProviderImport.request}
           onConfirm={() => void confirmPendingProviderImport()}
           onDismiss={() => void dismissPendingProviderImport()}
         />
       ) : null}
-    </div>
-  );
-}
-
-type Actions = {
-  refreshCurrent: () => Promise<void>;
-  launch: () => Promise<void>;
-  restart: () => Promise<void>;
-  repairPluginMarketplace: () => Promise<void>;
-  refreshRemotePluginMarketplace: (silent?: boolean) => Promise<RemotePluginMarketplaceResult | null>;
-  repairRemotePluginMarketplace: () => Promise<void>;
-  installEntrypoints: () => Promise<void>;
-  uninstallEntrypoints: () => Promise<void>;
-  repairShortcuts: () => Promise<void>;
-  checkUpdate: () => Promise<void>;
-  performUpdate: () => Promise<void>;
-  saveSettings: () => Promise<void>;
-  saveSettingsValue: (settings: BackendSettings, silent?: boolean) => Promise<void>;
-  refreshSettings: (silent?: boolean) => Promise<BackendSettings | null>;
-  resetSettings: () => Promise<void>;
-  resetImageOverlaySettings: () => Promise<void>;
-  chooseCodexAppPath: (mode: "folder" | "file") => Promise<void>;
-  clearCodexAppPath: () => Promise<void>;
-  chooseImageOverlayPath: () => Promise<void>;
-  saveManualCodexAppPath: () => Promise<void>;
-  syncProvidersNow: () => Promise<void>;
-  refreshProviderSyncTargets: (silent?: boolean) => Promise<ProviderSyncTargetsResult | null>;
-  setProviderSyncTarget: (provider: string) => void;
-  setLaunchMode: (launchMode: LaunchMode) => Promise<void>;
-  refreshRelay: () => Promise<void>;
-  refreshRelayFiles: () => Promise<RelayFilesResult | null>;
-  refreshEnvConflicts: (silent?: boolean) => Promise<EnvConflictsResult | null>;
-  removeEnvConflicts: (names: string[]) => Promise<void>;
-  refreshCcsProviders: (silent?: boolean) => Promise<CcsProvidersResult | null>;
-  importCcsProviders: () => Promise<void>;
-  refreshLiveContextEntries: () => Promise<LiveContextEntriesResult | null>;
-  syncLiveContextEntries: (settings: BackendSettings, silent?: boolean) => Promise<LiveContextEntriesResult | null>;
-  refreshScriptMarket: () => Promise<void>;
-  installMarketScript: (id: string) => Promise<void>;
-  setUserScriptEnabled: (key: string, enabled: boolean) => Promise<void>;
-  deleteUserScript: (key: string) => Promise<void>;
-  refreshLocalSessions: () => Promise<LocalSessionsResult | null>;
-  deleteLocalSession: (session: LocalSession) => Promise<void>;
-  deleteLocalSessions: (sessions: LocalSession[]) => Promise<void>;
-  refreshZedRemoteProjects: () => Promise<ZedRemoteProjectsResult | null>;
-  openZedRemoteProject: (project: ZedRemoteProject, strategy?: ZedOpenStrategy) => Promise<void>;
-  forgetZedRemoteProject: (project: ZedRemoteProject) => Promise<void>;
-  openExternalUrl: (url: string) => Promise<void>;
-  applyRelayInjection: () => Promise<boolean>;
-  applyPureApiInjection: () => Promise<boolean>;
-  clearRelayInjection: () => Promise<boolean>;
-  saveRelayFile: (kind: "config" | "auth", contents: string, silent?: boolean) => Promise<void>;
-  upsertContextEntry: (
-    settings: BackendSettings,
-    kind: ContextKind,
-    id: string,
-    tomlBody: string,
-  ) => Promise<BackendSettings | null>;
-  deleteContextEntry: (settings: BackendSettings, kind: ContextKind, id: string) => Promise<BackendSettings | null>;
-  extractRelayCommonConfig: (configContents: string) => Promise<ExtractRelayCommonConfigResult | null>;
-  testRelayProfile: (profile: RelayProfile) => Promise<void>;
-  diagnoseRelayProfile: (profile: RelayProfile) => Promise<ProviderDoctorResult | null>;
-  testStepwiseSettings: (settings: BackendSettings) => Promise<void>;
-  fetchRelayProfileModels: (profile: RelayProfile) => Promise<string[] | null>;
-  switchRelayProfile: (settings: BackendSettings, previousActiveRelayId?: string) => Promise<void>;
-  relaySwitching: boolean;
-  switchOfficialMode: () => Promise<void>;
-  switchPureApiMode: () => Promise<void>;
-  refreshLogs: () => Promise<void>;
-  refreshDiagnostics: () => Promise<void>;
-  showMessage: (title: string, message: string, status?: Status) => Promise<void>;
-  copyLogs: () => Promise<void>;
-  copyDiagnostics: () => Promise<void>;
-  goLogs: () => Promise<void>;
-  installWatcher: () => Promise<void>;
-  uninstallWatcher: () => Promise<void>;
-  enableWatcher: () => Promise<void>;
-  disableWatcher: () => Promise<void>;
-  toggleTheme: () => void;
-  checkHealth: () => Promise<void>;
-};
-
-function OverviewScreen({
-  overview,
-  pluginMarketplaceProgress,
-  actions,
-}: {
-  overview: OverviewResult | null;
-  pluginMarketplaceProgress: TaskProgress;
-  actions: Actions;
-}) {
-  const health = healthItems(overview);
-  return (
-    <>
-      <Panel className="official-links-overview">
-        <CardContent>
-          <div className="official-links-overview-layout">
-            <div className="official-links-overview-main">
-              <div className="official-links-overview-mark">
-                <Network className="h-5 w-5" />
-              </div>
-              <div>
-                <span className="eyebrow">{t("国内官网入口")}</span>
-                <h2>{t("Codex 国内官网")}</h2>
-                <p>{t("国内用户可通过直连入口访问。")}</p>
-              </div>
-            </div>
-            <div className="official-links-overview-side">
-              <div className="official-link-actions">
-                <Button onClick={() => void actions.openExternalUrl("https://momoai.asia/login")}>
-                  <ExternalLink className="h-4 w-4" />
-                  {t("国内官网入口（直连）")}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("健康检查")} detail={t("概览只展示关键问题，具体配置在对应页面处理")} />
-        <CardContent>
-          <div className="health-grid">
-            <div className={`health-item ${overview?.codex_version ? "ok" : "needs-fix"}`}>
-              {overview?.codex_version ? <CheckCircle2 className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
-              <div>
-                <strong>{t("Codex 版本")}</strong>
-                <span>{overview?.codex_version ?? t("未检测到 Codex 应用版本。")}</span>
-              </div>
-              <Badge status={overview?.codex_version ? "ok" : "not_checked"} />
-            </div>
-            {health.map((item) => (
-              <div className={`health-item ${item.ok ? "ok" : "needs-fix"}`} key={item.title}>
-                {item.ok ? <CheckCircle2 className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
-                <div>
-                  <strong>{item.title}</strong>
-                  <span>{item.detail}</span>
-                </div>
-                <Badge status={item.status} />
-              </div>
-            ))}
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.checkHealth()}>
-              <RefreshCw className="h-4 w-4" />
-              {t("检查")}
-            </Button>
-            <Button variant="secondary" onClick={() => void actions.repairShortcuts()}>
-              <Wrench className="h-4 w-4" />
-              {t("修复入口")}
-            </Button>
-            <Button disabled={pluginMarketplaceProgress.active} variant="secondary" onClick={() => void actions.repairPluginMarketplace()}>
-              {pluginMarketplaceProgress.active ? t("正在修复…") : t("修复插件市场")}
-            </Button>
-          </Toolbar>
-          <TaskProgressBox progress={pluginMarketplaceProgress} title={t("插件市场修复进度")} />
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("最近启动")} detail={overview?.logs_path ?? t("暂无状态文件")} />
-        <CardContent>
-          <LatestLaunch status={overview?.latest_launch ?? null} />
-          <Toolbar>
-            <Button onClick={() => void actions.launch()}>
-              <Rocket className="h-4 w-4" />
-              {t("启动 Codex++")}
-            </Button>
-            <Button variant="secondary" onClick={() => void actions.goLogs()}>
-              {t("打开关于")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function RelayScreen({
-  settings: _settings,
-  relayFiles,
-  envConflicts,
-  ccsProviders,
-  form,
-  onFormChange,
-  actions,
-}: {
-  settings: SettingsResult | null;
-  relayFiles: RelayFilesResult | null;
-  envConflicts: EnvConflictsResult | null;
-  ccsProviders: CcsProvidersResult | null;
-  form: BackendSettings;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  const normalized = normalizeSettings(form);
-  const [detailProfileId, setDetailProfileId] = useState<string | null>(null);
-  const [newProfileDraft, setNewProfileDraft] = useState<RelayProfile | null>(null);
-  const [thirdPartyImportOpen, setThirdPartyImportOpen] = useState(false);
-  const detailProfile = newProfileDraft || (detailProfileId
-    ? normalized.relayProfiles.find((profile) => profile.id === detailProfileId) || null
-    : null);
-  const isNewProfile = !!newProfileDraft;
-  const saveRelaySettings = async (next: BackendSettings) => {
-    onFormChange(next);
-    await actions.saveSettingsValue(next, true);
-  };
-  const createNewAggregateProfile = () => {
-    const draft = createAggregateRelayProfile(normalized);
-    setDetailProfileId(null);
-    setNewProfileDraft(draft);
-    if (!normalizeAggregateConfig(draft.aggregate, aggregateMemberCandidates(normalized, draft.id)).members.length) {
-      void actions.showMessage(
-        t("添加聚合供应商"),
-        t("已打开聚合供应商详情；请先添加或完善至少 1 个普通 API 供应商的 Base URL / Key，再勾选为成员。"),
-        "failed",
-      );
-    }
-  };
-  const editRelayProfile = async (profileId: string) => {
-    setNewProfileDraft(null);
-    setDetailProfileId(
-      normalized.relayProfiles.some((item) => item.id === profileId) ? profileId : null,
-    );
-  };
-  useEffect(() => {
-    if (!newProfileDraft && detailProfileId && !normalized.relayProfiles.some((profile) => profile.id === detailProfileId)) {
-      setDetailProfileId(null);
-    }
-  }, [detailProfileId, newProfileDraft, normalized.relayProfiles]);
-  useEffect(() => {
-    if (!newProfileDraft && detailProfileId === normalized.activeRelayId) {
-      void actions.refreshRelayFiles();
-    }
-  }, [detailProfileId, newProfileDraft, normalized.activeRelayId]);
-  const openThirdPartyImport = () => {
-    setThirdPartyImportOpen((open) => !open);
-    if (!ccsProviders) void actions.refreshCcsProviders(true);
-  };
-
-  if (detailProfile) {
-    return (
-      <RelayProfileDetail
-        profile={detailProfile}
-        relayFiles={!isNewProfile && detailProfile.id === normalized.activeRelayId ? relayFiles : null}
-        form={normalized}
-        isNew={isNewProfile}
-        onBack={() => {
-          setNewProfileDraft(null);
-          setDetailProfileId(null);
-        }}
-        onFormChange={saveRelaySettings}
-        onSaved={() => {
-          setNewProfileDraft(null);
-          setDetailProfileId(null);
-        }}
-        actions={actions}
-      />
-    );
-  }
-
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("供应商列表")} detail={tf("{0} 个供应商配置；可拖动排序，点编辑进入详情", [normalized.relayProfiles.length])} />
-        <CardContent>
-          <EnvConflictNotice envConflicts={envConflicts} actions={actions} />
-          <label className="switch-row relay-master-switch">
-            <input
-              checked={normalized.relayProfilesEnabled}
-              onChange={(event) => {
-                const next = { ...normalized, relayProfilesEnabled: event.currentTarget.checked };
-                void saveRelaySettings(next);
-              }}
-              type="checkbox"
-            />
-            <span>
-              <strong>{t("启用供应商配置切换")}</strong>
-              <small>{t("关闭后本工具不会在手动切换时写入 Codex 的 config.toml / auth.json；启动 Codex 时始终不会自动改这些文件。")}</small>
-            </span>
-          </label>
-          <div className="relay-add-row">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setNewProfileDraft(createRelayProfile(normalized));
-                setDetailProfileId(null);
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              {t("添加供应商")}
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={createNewAggregateProfile}
-            >
-              <Plus className="h-4 w-4" />
-              {t("添加聚合供应商")}
-            </Button>
-            <div className="third-party-import">
-              <Button
-                onClick={openThirdPartyImport}
-                variant="secondary"
-              >
-                <Download className="h-4 w-4" />
-                {t("从第三方导入")}
-              </Button>
-              {thirdPartyImportOpen ? (
-                <div className="third-party-import-menu">
-                  <button
-                    disabled={!ccsProviders?.providers.length}
-                    onClick={() => {
-                      setThirdPartyImportOpen(false);
-                      void actions.importCcsProviders();
-                    }}
-                    type="button"
-                  >
-                    <strong>ccswitch</strong>
-                    <span>{ccsProviderSummary(ccsProviders)}</span>
-                  </button>
-                  <button
-                    onClick={() => void actions.refreshCcsProviders()}
-                    type="button"
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                    {t("刷新列表")}
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          </div>
-          <RelayProfileList
-            form={normalized}
-            onEdit={(profileId) => void editRelayProfile(profileId)}
-            onFormChange={saveRelaySettings}
-            disabled={!normalized.relayProfilesEnabled || actions.relaySwitching}
-            actions={actions}
-          />
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function EnvConflictNotice({
-  envConflicts,
-  actions,
-}: {
-  envConflicts: EnvConflictsResult | null;
-  actions: Actions;
-}) {
-  const conflicts = envConflicts?.conflicts ?? [];
-  if (!conflicts.length) return null;
-  const names = Array.from(new Set(conflicts.map((conflict) => conflict.name))).sort();
-  return (
-    <div className="env-conflict-notice">
-      <div className="env-conflict-icon">
-        <ShieldAlert className="h-4 w-4" />
-      </div>
-      <div className="env-conflict-body">
-        <strong>{t("检测到 OPENAI 环境变量")}</strong>
-        <p>{t("这些变量可能覆盖当前供应商写入的 config.toml / auth.json；CODEX_HOME 不会被清理。")}</p>
-        <div className="env-conflict-tags">
-          {conflicts.map((conflict) => (
-            <span key={`${conflict.source}-${conflict.name}`}>
-              {conflict.name}
-              <small>{envConflictSourceLabel(conflict.source)}</small>
-            </span>
-          ))}
-        </div>
-      </div>
-      <div className="env-conflict-actions">
-        <Button onClick={() => void actions.removeEnvConflicts(names)} size="sm">
-          <Trash2 className="h-4 w-4" />
-          {t("删除")}
-        </Button>
-        <Button onClick={() => void actions.refreshEnvConflicts(false)} size="sm" variant="secondary">
-          <RefreshCw className="h-4 w-4" />
-          {t("检测")}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function envConflictSourceLabel(source: string): string {
-  if (source === "process") return t("当前进程");
-  if (source === "user") return t("用户环境");
-  return source || t("环境变量");
-}
-
-function EnhanceScreen({
-  form,
-  pluginMarketplaceProgress,
-  remotePluginMarketplace,
-  remotePluginMarketplaceProgress,
-  onFormChange,
-  actions,
-}: {
-  form: BackendSettings;
-  pluginMarketplaceProgress: TaskProgress;
-  remotePluginMarketplace: RemotePluginMarketplaceResult | null;
-  remotePluginMarketplaceProgress: TaskProgress;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  const setEnhanceFlag = (key: keyof BackendSettings, value: boolean) => onFormChange({ ...form, [key]: value });
-  const masterEnabled = form.enhancementsEnabled;
-  const patchMode = form.launchMode === "patch";
-  const remoteMarketplaceStatus = remotePluginMarketplace?.marketplaceRoot
-    ? remotePluginMarketplace.configRegistered
-      ? t("已注册")
-      : t("已缓存未注册")
-    : t("未发现缓存");
-  const remoteMarketplaceSummary = remotePluginMarketplace?.marketplaceRoot
-    ? tf("已缓存 {0} 个插件 / {1} 个技能。", [
-        String(remotePluginMarketplace.pluginCount),
-        String(remotePluginMarketplace.skillCount),
-      ])
-    : t("未发现本地缓存；点击按钮会从 Codex++ 内置快照释放并注册，无需官方账号预缓存。");
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("Codex增强")} detail={t("会话删除、导出、项目移动和用户脚本等界面能力")} />
-        <CardContent>
-          <label className="switch-row">
-            <input
-              checked={form.enhancementsEnabled}
-              onChange={(event) => onFormChange({ ...form, enhancementsEnabled: event.currentTarget.checked })}
-              type="checkbox"
-            />
-            <span>
-              <strong>{t("启用 Codex增强")}</strong>
-              <small>{t("关闭后会停用删除、导出、项目移动、插件相关和菜单位置增强。")}</small>
-            </span>
-          </label>
-          <label className="switch-row">
-            <input
-              checked={form.computerUseGuardEnabled}
-              onChange={(event) => onFormChange({ ...form, computerUseGuardEnabled: event.currentTarget.checked })}
-              type="checkbox"
-            />
-            <span>
-              <strong>{t("启用 Windows Computer Use Guard")}</strong>
-              <small>{t("默认关闭；开启后启动 Codex 时会自动保留官方 Computer Use 插件所需的 config.toml、bundled 插件和 notify 配置。")}</small>
-            </span>
-          </label>
-          <ModeSelector launchMode={form.launchMode} actions={actions} />
-          {form.launchMode === "relay" ? (
-            <div className="hint-line">
-              <ShieldCheck className="h-4 w-4" />
-              <span>{t("当前为兼容增强模式，插件市场解锁不会启用；其他页面功能仍可用。")}</span>
-            </div>
-          ) : null}
-          <div className="enhance-feature-groups">
-            <FeatureGroup title={t("插件与模型")} detail={t("管理插件市场、模型列表和服务档位相关增强。")}>
-              <FeatureToggle title={t("插件市场解锁")} detail={t("API Key 模式下扩展插件市场请求，尽量显示完整插件列表；官方/混合模式通常不需要。")} checked={form.codexAppPluginMarketplaceUnlock} disabled={!masterEnabled || !patchMode} onChange={(value) => setEnhanceFlag("codexAppPluginMarketplaceUnlock", value)} />
-              <FeatureToggle title={t("插件列表全量展示")} detail={t("进入插件页后自动连续展开“更多”，尽量一次显示完整插件列表。")} checked={form.codexAppPluginAutoExpand} disabled={!masterEnabled || !patchMode} onChange={(value) => setEnhanceFlag("codexAppPluginAutoExpand", value)} />
-              <FeatureToggle title={t("模型白名单解锁")} detail={t("从环境变量和 config.toml 的 /v1/models 拉取模型并补进模型列表。")} checked={form.codexAppModelWhitelistUnlock} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppModelWhitelistUnlock", value)} />
-              <FeatureToggle title={t("Fast 按钮")} detail={t("显示服务模式切换按钮；Fast 仅支持 gpt-5.4 / gpt-5.5，其他模型按 Standard 发送。")} checked={form.codexAppServiceTierControls} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppServiceTierControls", value)} />
-              <div className="feature-action-row">
-                <div>
-                  <strong>{t("官方远端插件缓存")}</strong>
-                  <small>{t("使用 Codex++ 内置快照补齐远端插件，API 模式也可显示和安装 Product Design 插件。")}</small>
-                  <small>{remoteMarketplaceSummary}</small>
-                </div>
-                <Badge status={remotePluginMarketplace?.configRegistered ? "ok" : "not_checked"} />
-                <Button
-                  disabled={remotePluginMarketplaceProgress.active}
-                  onClick={() => void actions.repairRemotePluginMarketplace()}
-                  variant="secondary"
-                >
-                  {remotePluginMarketplaceProgress.active ? t("正在处理…") : t("释放并注册内置缓存")}
-                </Button>
-                <Button
-                  disabled={remotePluginMarketplaceProgress.active}
-                  onClick={() => void actions.refreshRemotePluginMarketplace()}
-                  variant="outline"
-                >
-                  {t("刷新")}
-                </Button>
-                <span className="feature-action-status">{remoteMarketplaceStatus}</span>
-              </div>
-            </FeatureGroup>
-            <FeatureGroup title={t("对话与输入")} detail={t("调整会话管理、输入行为和对话阅读体验。")}>
-              <FeatureToggle title={t("会话删除")} detail={t("在会话列表悬停显示删除按钮，并支持撤销。")} checked={form.codexAppSessionDelete} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppSessionDelete", value)} />
-              <FeatureToggle title={t("Markdown 导出")} detail={t("在会话列表显示导出按钮，导出带时间戳的 Markdown。")} checked={form.codexAppMarkdownExport} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppMarkdownExport", value)} />
-              <FeatureToggle title={t("粘贴修复")} detail={t("从 Word 等富文本粘贴到 Codex composer 时只保留纯文本，避免被识别为图片/文件附件。需重启 Codex 才生效。")} checked={form.codexAppPasteFix} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppPasteFix", value)} />
-              <FeatureToggle title={t("会话项目移动")} detail={t("把会话移动到普通对话或其他本地项目。")} checked={form.codexAppProjectMove} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppProjectMove", value)} />
-              <FeatureToggle title={t("会话 ID 标识")} detail={t("在侧边栏会话标题前显示短 ID 和 UUIDv7 创建时间，方便定位历史会话。")} checked={form.codexAppThreadIdBadge} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppThreadIdBadge", value)} />
-              <FeatureToggle title={t("对话居中宽度")} detail={t("把主对话和输入框限制到固定最大宽度，适合大屏阅读。")} checked={form.codexAppConversationView} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppConversationView", value)} />
-              <FeatureToggle title={t("切换对话保留位置")} detail={t("切换 thread 时恢复上一次浏览位置。")} checked={form.codexAppThreadScrollRestore} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppThreadScrollRestore", value)} />
-            </FeatureGroup>
-            <FeatureGroup title="Stepwise" detail={t("基于当前对话生成下一步建议，使用独立 API 配置。")}>
-              <FeatureToggle title="Stepwise" detail={t("在 Codex 页面显示可拖动的后续建议浮层；建议由单独配置的 Stepwise API 生成。")} checked={form.codexAppStepwiseEnabled} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppStepwiseEnabled", value)} />
-              <FeatureToggle title={t("Stepwise 直接发送")} detail={t("点击建议后自动发送；关闭时只填入输入框。")} checked={form.codexAppStepwiseDirectSend} disabled={!masterEnabled || !form.codexAppStepwiseEnabled} onChange={(value) => setEnhanceFlag("codexAppStepwiseDirectSend", value)} />
-            </FeatureGroup>
-            <FeatureGroup title={t("界面与启动")} detail={t("控制语言、启动速度和 Codex 原生界面调整。")}>
-              <FeatureToggle title={t("强制中文界面")} detail={t("强制启用 Codex App 内置 zh-CN 语言包，避免 Statsig/VPN 不通时回退英文。需重启 Codex 才能完整生效。")} checked={form.codexAppForceChineseLocale} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppForceChineseLocale", value)} />
-              <FeatureToggle title={t("快速启动")} detail={t("默认关闭；无 VPN 时可开启，让 Statsig 初始化快速失败，减少启动时长。需重启 Codex 才生效。")} checked={form.codexAppFastStartup} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppFastStartup", value)} />
-              <FeatureToggle title={t("原生菜单栏位置")} detail={t("把 Codex++ 菜单插入 Codex 顶部原生菜单栏。")} checked={form.codexAppNativeMenuPlacement} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppNativeMenuPlacement", value)} />
-              <FeatureToggle title={t("原生菜单汉化")} detail={t("启动时通过本地主进程调试端口汉化 Codex 原生菜单；不修改安装包。需重启 Codex 才生效。")} checked={form.codexAppNativeMenuLocalization} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppNativeMenuLocalization", value)} />
-            </FeatureGroup>
-            <FeatureGroup title={t("远程项目")} detail={t("连接 Zed Remote 和 upstream worktree 辅助能力。")}>
-              <FeatureToggle title="Zed Remote open" detail={t("远程 SSH 文件引用可直接用 Zed Remote Development 打开。")} checked={form.codexAppZedRemoteOpen} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppZedRemoteOpen", value)} />
-              <FeatureToggle title={t("Zed 项目记录")} detail={t("维护 Codex++ 自己的远程项目最近列表。")} checked={form.zedRemoteProjectRegistryEnabled} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("zedRemoteProjectRegistryEnabled", value)} />
-              <FeatureToggle title={t("同步 Zed settings")} detail={t("高级选项，默认关闭；当前实现不主动改写 Zed settings。")} checked={form.zedRemoteSyncToZedSettings} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("zedRemoteSyncToZedSettings", value)} />
-              <FeatureToggle title="Upstream worktree" detail={t("从最新 upstream 分支创建 Git worktree。")} checked={form.codexAppUpstreamWorktreeCreate} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppUpstreamWorktreeCreate", value)} />
-            </FeatureGroup>
-          </div>
-          <div className="hint-line">
-            <Wrench className="h-4 w-4" />
-            <span>{t("新机器没有本地插件市场时，可从 openai/plugins 初始化到当前 CODEX_HOME。")}</span>
-            <Button disabled={pluginMarketplaceProgress.active} variant="secondary" onClick={() => void actions.repairPluginMarketplace()}>
-              {pluginMarketplaceProgress.active ? t("正在修复…") : t("修复插件市场")}
-            </Button>
-          </div>
-          <TaskProgressBox progress={pluginMarketplaceProgress} title={t("插件市场修复进度")} />
-          <TaskProgressBox progress={remotePluginMarketplaceProgress} title={t("官方远端插件缓存进度")} />
-          <div className="zed-remote-settings">
-            <Field label={t("Zed 默认打开策略")}>
-              <select
-                className="select-input"
-                disabled={!masterEnabled}
-                onChange={(event) => onFormChange({ ...form, zedRemoteOpenStrategy: event.currentTarget.value as ZedOpenStrategy })}
-                value={form.zedRemoteOpenStrategy}
-              >
-                <option value="addToFocusedWorkspace">{t("加入当前工作区")}</option>
-                <option value="reuseWindow">{t("复用窗口")}</option>
-                <option value="newWindow">{t("新窗口")}</option>
-                <option value="default">{t("Zed 默认行为")}</option>
-              </select>
-            </Field>
-          </div>
-          <div className="hint-line">
-            <Info className="h-4 w-4" />
-            <span>{t("如果使用官方模式或官方混入 API 模式，通常不需要开启插件市场解锁。")}</span>
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.saveSettings()}>{t("保存增强设置")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function ZedRemoteScreen({
-  projects,
-  form,
-  onFormChange,
-  actions,
-}: {
-  projects: ZedRemoteProjectsResult | null;
-  form: BackendSettings;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  const allProjects = projects?.projects ?? [];
-  const currentProjects = allProjects.filter((project) => project.isCurrent);
-  const currentIds = new Set(currentProjects.map((project) => project.id));
-  const recentProjects = allProjects.filter((project) => !currentIds.has(project.id) && (project.source === "recent" || project.lastOpenedAtMs));
-  const recentIds = new Set(recentProjects.map((project) => project.id));
-  const discoveredProjects = allProjects.filter((project) => !currentIds.has(project.id) && !recentIds.has(project.id));
-  const copyUrl = async (project: ZedRemoteProject) => {
-    try {
-      await navigator.clipboard.writeText(project.url);
-      await actions.showMessage("Zed Remote URL", t("ssh:// URL 已复制。"), "ok");
-    } catch (error) {
-      await actions.showMessage(t("复制失败"), stringifyError(error), "failed");
-    }
-  };
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("Zed 远程项目")} detail={tf("{0} 个 Codex++ 可识别项目，默认策略：{1}", [allProjects.length, zedStrategyLabel(form.zedRemoteOpenStrategy)])} />
-        <CardContent>
-          <div className="metric-list">
-            <Metric label="Current" value={String(currentProjects.length)} />
-            <Metric label="Recent" value={String(recentProjects.length)} />
-            <Metric label="Discovered" value={String(discoveredProjects.length)} />
-          </div>
-          <div className="zed-remote-settings">
-            <Field label={t("默认打开策略")}>
-              <select
-                className="select-input"
-                onChange={(event) => onFormChange({ ...form, zedRemoteOpenStrategy: event.currentTarget.value as ZedOpenStrategy })}
-                value={form.zedRemoteOpenStrategy}
-              >
-                <option value="addToFocusedWorkspace">{t("加入当前工作区")}</option>
-                <option value="reuseWindow">{t("复用窗口")}</option>
-                <option value="newWindow">{t("新窗口")}</option>
-                <option value="default">{t("Zed 默认行为")}</option>
-              </select>
-            </Field>
-            <label className="switch-row compact">
-              <input
-                checked={form.zedRemoteProjectRegistryEnabled}
-                onChange={(event) => onFormChange({ ...form, zedRemoteProjectRegistryEnabled: event.currentTarget.checked })}
-                type="checkbox"
-              />
-              <span>
-                <strong>{t("记录最近打开")}</strong>
-                <small>{t("保存到 Codex++ state，不改写 Zed settings。")}</small>
-              </span>
-            </label>
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.refreshZedRemoteProjects()}>
-              <RefreshCw className="h-4 w-4" />
-              {t("刷新项目")}
-            </Button>
-            <Button variant="secondary" onClick={() => void actions.saveSettingsValue(form, false)}>
-              <Save className="h-4 w-4" />
-              {t("保存策略")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <ZedRemoteProjectSection title="Current" projects={currentProjects} actions={actions} onCopyUrl={copyUrl} />
-      <ZedRemoteProjectSection title="Recent" projects={recentProjects} actions={actions} onCopyUrl={copyUrl} />
-      <ZedRemoteProjectSection title="Discovered from Codex" projects={discoveredProjects} actions={actions} onCopyUrl={copyUrl} />
-    </>
-  );
-}
-
-function ZedRemoteProjectSection({
-  title,
-  projects,
-  actions,
-  onCopyUrl,
-}: {
-  title: string;
-  projects: ZedRemoteProject[];
-  actions: Actions;
-  onCopyUrl: (project: ZedRemoteProject) => Promise<void>;
-}) {
-  return (
-    <Panel>
-      <CardHead title={title} detail={tf("{0} 个项目", [projects.length])} />
-      <CardContent>
-        {projects.length ? (
-          <div className="zed-remote-project-list">
-            {projects.map((project) => (
-              <div className="zed-remote-project-row" key={project.id}>
-                <div className="zed-remote-project-main">
-                  <div>
-                    <strong>{project.label}</strong>
-                    <span>{zedRemoteHostLabel(project)}</span>
-                  </div>
-                  <code>{project.path}</code>
-                  <small>
-                    {zedRemoteSourceLabel(project.source)}
-                    {project.lastOpenedAtMs ? ` · ${formatTime(project.lastOpenedAtMs)}` : ""}
-                  </small>
-                </div>
-                <div className="zed-remote-project-actions">
-                  <Button onClick={() => void actions.openZedRemoteProject(project, "addToFocusedWorkspace")} size="sm">
-                    <ExternalLink className="h-4 w-4" />
-                    {t("加入当前工作区")}
-                  </Button>
-                  <Button onClick={() => void actions.openZedRemoteProject(project, "reuseWindow")} size="sm" variant="outline">
-                    {t("复用窗口")}
-                  </Button>
-                  <Button onClick={() => void actions.openZedRemoteProject(project, "newWindow")} size="sm" variant="outline">
-                    {t("新窗口")}
-                  </Button>
-                  <Button onClick={() => void onCopyUrl(project)} size="icon" title={t("复制 ssh:// URL")} variant="ghost">
-                    <Copy className="h-4 w-4" />
-                  </Button>
-                  {project.source === "recent" ? (
-                    <Button onClick={() => void actions.forgetZedRemoteProject(project)} size="icon" title={t("移除最近记录")} variant="ghost">
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="empty">{t("暂无项目。")}</div>
-        )}
-      </CardContent>
-    </Panel>
-  );
-}
-
-function UserScriptsScreen({ settings, market, actions }: { settings: SettingsResult | null; market: ScriptMarketResult | null; actions: Actions }) {
-  const inventory = settings?.user_scripts;
-  const scripts = inventory?.scripts ?? [];
-  const marketScripts = market?.market.scripts ?? [];
-  const installedCount = marketScripts.filter((script) => script.installed).length;
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("脚本市场")} detail={tf("{0} 个市场脚本，已安装 {1} 个，本地整体 {2}", [marketScripts.length, installedCount, inventory?.enabled === false ? t("关闭") : t("开启")])} />
-        <CardContent>
-          <div className="metric-list">
-            <Metric label={t("市场状态")} value={market?.market.message ?? t("尚未刷新")} />
-            <Metric label={t("远程脚本")} value={tf("{0} 个", [marketScripts.length])} />
-            <Metric label={t("已安装")} value={tf("{0} 个", [installedCount])} />
-            <Metric label={t("本地整体")} value={inventory?.enabled === false ? t("关闭") : t("开启")} />
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.refreshScriptMarket()}>
-              <RefreshCw className="h-4 w-4" />
-              {t("刷新市场")}
-            </Button>
-            <Button onClick={() => void actions.openExternalUrl(SCRIPT_MARKET_REPOSITORY_URL)} variant="secondary">
-              <ExternalLink className="h-4 w-4" />
-              {t("投稿")}
-            </Button>
-            <Button onClick={() => void actions.refreshCurrent()} variant="secondary">
-              <RefreshCw className="h-4 w-4" />
-              {t("刷新本地")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("市场脚本")} detail={market?.market.updatedAt ? tf("清单更新时间：{0}", [market.market.updatedAt]) : t("从 GitHub 静态清单加载")} />
-        <CardContent>
-          {marketScripts.length ? (
-            <div className="script-market-grid">
-              {marketScripts.map((script) => (
-                <MarketScriptCard key={script.id} script={script} actions={actions} />
-              ))}
-            </div>
-          ) : (
-            <div className="empty">{market?.status === "failed" ? market.message : t("点击刷新市场加载远程脚本。")}</div>
-          )}
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("本地脚本")} detail={t("内置、手动和市场安装脚本；可在这里启停或删除用户脚本")} />
-        <CardContent>
-          <div className="table">
-            {scripts.length ? scripts.map((script) => <ScriptRow key={script.key} script={script} actions={actions} />) : <div className="empty">{t("未发现用户脚本。")}</div>}
-          </div>
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function SessionsScreen({
-  settings,
-  form,
-  sessions,
-  providerSyncProgress,
-  providerSyncTargets,
-  selectedProviderSyncTarget,
-  onFormChange,
-  actions,
-}: {
-  settings: SettingsResult | null;
-  form: BackendSettings;
-  sessions: LocalSessionsResult | null;
-  providerSyncProgress: ProviderSyncProgress;
-  providerSyncTargets: ProviderSyncTargetsResult | null;
-  selectedProviderSyncTarget: string;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  const items = sessions?.sessions ?? [];
-  const activeCount = items.filter((item) => !item.archived).length;
-  const archivedCount = items.length - activeCount;
-  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(() => new Set());
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [bulkDeleting, setBulkDeleting] = useState(false);
-  const selectedSessions = useMemo(() => items.filter((session) => selectedSessionIds.has(session.id)), [items, selectedSessionIds]);
-  const selectedCount = selectedSessions.length;
-  const allSelected = items.length > 0 && selectedCount === items.length;
-
-  useEffect(() => {
-    const itemIds = new Set(items.map((session) => session.id));
-    setSelectedSessionIds((current) => {
-      const next = new Set(Array.from(current).filter((id) => itemIds.has(id)));
-      return next.size === current.size ? current : next;
-    });
-  }, [items]);
-
-  const toggleSessionSelection = (sessionId: string, checked: boolean) => {
-    setSelectedSessionIds((current) => {
-      const next = new Set(current);
-      if (checked) {
-        next.add(sessionId);
-      } else {
-        next.delete(sessionId);
-      }
-      return next;
-    });
-  };
-
-  const selectAllSessions = () => {
-    setSelectionMode(true);
-    setSelectedSessionIds(new Set(items.map((session) => session.id)));
-  };
-
-  const clearSelectedSessions = () => setSelectedSessionIds(new Set());
-
-  const deleteSelectedSessions = async () => {
-    if (!selectionMode) {
-      setSelectionMode(true);
-      return;
-    }
-    setBulkDeleting(true);
-    try {
-      await actions.deleteLocalSessions(selectedSessions);
-    } finally {
-      setBulkDeleting(false);
-    }
-  };
-
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("会话管理")} detail={t("读取 Codex 本地 SQLite 会话库，会删除数据库记录和对应 rollout 文件")} />
-        <CardContent>
-          <div className="metric-list">
-            <Metric label={t("会话总数")} value={tf("{0} 个", [items.length])} />
-            <Metric label={t("未归档")} value={tf("{0} 个", [activeCount])} />
-            <Metric label={t("已归档")} value={tf("{0} 个", [archivedCount])} />
-            <Metric label={t("数据库")} value={sessions?.dbPath ?? "~/.codex/sqlite/*.db"} />
-          </div>
-          <div className="form-row">
-            <Field label={t("同步目标")}>
-              <select
-                className="select-input"
-                disabled={providerSyncProgress.active || !(providerSyncTargets?.targets ?? []).length}
-                value={selectedProviderSyncTarget}
-                onChange={(event) => actions.setProviderSyncTarget(event.currentTarget.value)}
-              >
-                {(providerSyncTargets?.targets ?? []).map((target) => (
-                  <option key={target.id} value={target.id}>
-                    {target.id}{t("（")}{providerSyncTargetLabel(target)}{t("）")}
-                  </option>
-                ))}
-                {!(providerSyncTargets?.targets ?? []).length ? <option value="">{t("当前配置 provider")}</option> : null}
-              </select>
-            </Field>
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.refreshLocalSessions()}>
-              <RefreshCw className="h-4 w-4" />
-              {t("刷新会话")}
-            </Button>
-            <Button disabled={providerSyncProgress.active} onClick={() => void actions.syncProvidersNow()} variant="outline">
-              <RefreshCw className="h-4 w-4" />
-              {providerSyncProgress.active ? t("正在修复…") : t("立刻修复历史会话")}
-            </Button>
-          </Toolbar>
-          <div className="provider-sync-progress" data-active={providerSyncProgress.active}>
-            <div className="provider-sync-progress-head">
-              <strong>{providerSyncProgress.active ? t("正在修复历史会话") : t("历史会话修复进度")}</strong>
-              <span>{providerSyncProgress.percent}%</span>
-            </div>
-            <div
-              aria-valuemax={100}
-              aria-valuemin={0}
-              aria-valuenow={providerSyncProgress.percent}
-              className="provider-sync-progress-bar"
-              role="progressbar"
-            >
-              <div className="provider-sync-progress-fill" style={{ width: `${providerSyncProgress.percent}%` }} />
-            </div>
-            <small>{providerSyncProgress.message}</small>
-          </div>
-          <div className="hint-line">
-            <Info className="h-4 w-4" />
-            <span>{t("删除会创建本地备份；如果 Codex App 正在使用该会话，建议先关闭对应会话窗口再操作。")}</span>
-          </div>
-          <label className="switch-row">
-            <input
-              checked={form.providerSyncEnabled}
-              onChange={(event) => onFormChange({ ...form, providerSyncEnabled: event.currentTarget.checked })}
-              type="checkbox"
-            />
-            <span>
-              <strong>{t("启动前自动修复历史会话")}</strong>
-              <small>{t("开启后，通过 Codex++ 启动 Codex 前自动整理一次旧对话的归属标记。")}</small>
-            </span>
-          </label>
-          <Toolbar>
-            <Button onClick={() => void actions.saveSettings()}>{t("保存自动修复设置")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("本地会话")} detail={items.length ? t("按更新时间倒序显示") : t("点击刷新会话读取本地数据库")} />
-        <CardContent>
-          {items.length ? (
-            <>
-              <div className="session-list-toolbar">
-                <span className="session-selection-summary">{t("已选择")} {selectedCount} / {items.length} {t("个会话")}</span>
-                <div className="session-selection-actions">
-                  <Button disabled={allSelected || bulkDeleting} onClick={selectAllSessions} size="sm" variant="outline">
-                    {t("全选当前列表")}
-                  </Button>
-                  <Button disabled={!selectedCount || bulkDeleting} onClick={clearSelectedSessions} size="sm" variant="outline">
-                    {t("清空选择")}
-                  </Button>
-                  <Button disabled={(selectionMode && !selectedCount) || bulkDeleting} onClick={() => void deleteSelectedSessions()} size="sm" variant="outline">
-                    {selectionMode ? <Trash2 className="h-4 w-4" /> : null}
-                    {selectionMode ? (bulkDeleting ? t("正在删除…") : t("删除已选")) : t("多选")}
-                  </Button>
-                </div>
-              </div>
-              <div className="session-list">
-                {items.map((session) => {
-                  const selected = selectedSessionIds.has(session.id);
-                  return (
-                    <div className="session-row" data-selection-mode={selectionMode} data-selected={selected} key={session.id}>
-                      {selectionMode ? (
-                        <label className="session-select" title={t("选择会话")}>
-                          <input
-                            aria-label={tf("选择会话 {0}", [session.title || session.id])}
-                            checked={selected}
-                            onChange={(event) => toggleSessionSelection(session.id, event.currentTarget.checked)}
-                            type="checkbox"
-                          />
-                        </label>
-                      ) : null}
-                      <div className="session-main">
-                        <strong>{session.title || t("未命名会话")}</strong>
-                        <span>{session.id}</span>
-                        <small>{session.cwd || t("未记录项目路径")}</small>
-                      </div>
-                      <div className="session-meta">
-                        <Badge status={session.archived ? "archived" : "ok"} />
-                        <span>{session.modelProvider || t("provider 未记录")}</span>
-                        <span>{formatTime(session.updatedAtMs ?? 0)}</span>
-                      </div>
-                      <Button className="session-delete-button" variant="outline" onClick={() => void actions.deleteLocalSession(session)}>
-                        <Trash2 className="h-4 w-4" />
-                        {t("删除")}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          ) : (
-            <div className="empty">{t("未读取到本地会话，或当前 SQLite 会话库不存在。")}</div>
-          )}
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function MaintenanceScreen({
-  overview,
-  watcher,
-  settings,
-  launchForm,
-  onLaunchFormChange,
-  removeOwnedData,
-  onRemoveOwnedDataChange,
-  actions,
-}: {
-  overview: OverviewResult | null;
-  watcher: WatcherResult | null;
-  settings: SettingsResult | null;
-  launchForm: { appPath: string; debugPort: string; helperPort: string };
-  onLaunchFormChange: (next: { appPath: string; debugPort: string; helperPort: string }) => void;
-  removeOwnedData: boolean;
-  onRemoveOwnedDataChange: (value: boolean) => void;
-  actions: Actions;
-}) {
-  const savedCodexAppPath = settings?.settings.codexAppPath ?? "";
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("检查与修复")} detail={t("检查入口、Codex 应用和 Watcher 状态")} />
-        <CardContent>
-          <div className="status-table">
-            <StatusRow title={t("Codex 应用")} status={overview?.codex_app.status} path={overview?.codex_app.path} />
-            <StatusRow title={t("静默启动入口")} status={overview?.silent_shortcut.status} path={overview?.silent_shortcut.path} />
-            <StatusRow title={t("管理控制台入口")} status={overview?.management_shortcut.status} path={overview?.management_shortcut.path} />
-            <StatusRow title={t("Watcher 自动接管")} status={watcher?.enabled ? "ok" : "disabled"} path={watcher?.disabled_flag} />
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.checkHealth()}>{t("检查")}</Button>
-            <Button variant="secondary" onClick={() => void actions.repairShortcuts()}>{t("修复快捷方式")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("入口管理")} detail={t("快捷方式写入系统实际桌面位置，不使用写死桌面路径")} />
-        <CardContent>
-          <label className="check-row">
-            <input checked={removeOwnedData} onChange={(event) => onRemoveOwnedDataChange(event.currentTarget.checked)} type="checkbox" />
-            <span>{t("卸载时移除 Codex++ 托管数据")}</span>
-          </label>
-          <Toolbar>
-            <Button onClick={() => void actions.installEntrypoints()}>{t("安装入口")}</Button>
-            <Button variant="secondary" onClick={() => void actions.uninstallEntrypoints()}>{t("卸载入口")}</Button>
-            <Button variant="secondary" onClick={() => void actions.repairShortcuts()}>{t("修复入口")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("自动接管")} detail={t("Watcher 用于保持 Codex++ 接管状态")} />
-        <CardContent>
-          <Toolbar>
-            <Button variant="secondary" onClick={() => void actions.installWatcher()}>{t("安装 watcher")}</Button>
-            <Button variant="secondary" onClick={() => void actions.uninstallWatcher()}>{t("移除 watcher")}</Button>
-            <Button variant="secondary" onClick={() => void actions.enableWatcher()}>{t("启用")}</Button>
-            <Button variant="secondary" onClick={() => void actions.disableWatcher()}>{t("禁用")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("Codex 应用路径")} detail={t("免安装版或解包版只需要选择一次，之后静默启动会自动复用")} />
-        <CardContent>
-          <div className="status-table">
-            <StatusRow title={t("保存路径")} status={savedCodexAppPath ? "ok" : "not_checked"} path={savedCodexAppPath || null} />
-            <StatusRow title={t("当前识别")} status={overview?.codex_app.status} path={overview?.codex_app.path} />
-          </div>
-          <Field label={t("保存的应用路径")}>
-            <Input
-              value={settings?.settings.codexAppPath ?? ""}
-              placeholder={t("选择 Codex.exe、Codex.app、app 目录或解包目录")}
-              readOnly
-            />
-          </Field>
-          <Toolbar>
-            <Button onClick={() => void actions.chooseCodexAppPath("folder")}>{t("选择应用目录")}</Button>
-            <Button variant="secondary" onClick={() => void actions.chooseCodexAppPath("file")}>{t("选择 Codex.exe")}</Button>
-            <Button variant="secondary" onClick={() => void actions.clearCodexAppPath()}>{t("清除保存路径")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("手动启动")} detail={t("应用路径留空时使用已保存路径；没有保存路径时使用自动探测")} />
-        <CardContent>
-          <Field label={t("应用路径覆盖")}>
-            <Input
-              value={launchForm.appPath}
-              onChange={(event) => onLaunchFormChange({ ...launchForm, appPath: event.currentTarget.value })}
-              placeholder={savedCodexAppPath || t("例如 C:\\Program Files\\WindowsApps\\OpenAI.Codex...\\app")}
-            />
-          </Field>
-          <div className="form-row">
-            <Field label={t("Debug 端口")}>
-              <Input
-                value={launchForm.debugPort}
-                onChange={(event) => onLaunchFormChange({ ...launchForm, debugPort: event.currentTarget.value })}
-              />
-            </Field>
-            <Field label={t("Helper 端口")}>
-              <Input
-                value={launchForm.helperPort}
-                onChange={(event) => onLaunchFormChange({ ...launchForm, helperPort: event.currentTarget.value })}
-              />
-            </Field>
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.launch()}>{t("启动 Codex++")}</Button>
-            <Button variant="secondary" onClick={() => void actions.saveManualCodexAppPath()}>
-              {t("保存为默认路径")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function AboutScreen({
-  overview,
-  update,
-  updateInstallProgress,
-  logs,
-  diagnostics,
-  actions,
-}: {
-  overview: OverviewResult | null;
-  update: UpdateResult | null;
-  updateInstallProgress: TaskProgress;
-  logs: LogsResult | null;
-  diagnostics: DiagnosticsResult | null;
-  actions: Actions;
-}) {
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("关于 Codex++")} detail={t("本地 Codex 增强、管理工具和安装包维护")} />
-        <CardContent>
-          <div className="metric-list">
-            <Metric label={t("Codex++ 版本")} value={overview?.current_version ?? update?.currentVersion ?? "-"} />
-            <Metric label={t("Codex 版本")} value={overview?.codex_version ?? t("未检测到")} />
-            <Metric label={t("项目地址")} value="github.com/xianyu110/CodexPlusPlus" />
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.openExternalUrl("https://github.com/xianyu110/CodexPlusPlus")} variant="secondary">
-              <ExternalLink className="h-4 w-4" />
-              {t("打开项目主页")}
-            </Button>
-            <Button onClick={() => void actions.openExternalUrl("https://github.com/xianyu110/CodexPlusPlus/issues")} variant="secondary">
-              <ExternalLink className="h-4 w-4" />
-              {t("反馈问题")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("GitHub Release 更新")} detail={tf("当前版本 {0}", [overview?.current_version ?? update?.currentVersion ?? "-"])} />
-        <CardContent>
-          <div className="metric-list">
-            <Metric label={t("状态")} value={update?.status ?? "not_checked"} />
-            <Metric label={t("最新版本")} value={update?.latestVersion ?? t("未检查")} />
-            <Metric label={t("资源")} value={update?.assetName ?? "-"} />
-            <Metric label={t("进度")} value={`${update?.progress ?? 0}%`} />
-          </div>
-          <Textarea className="log-view" readOnly value={update?.releaseSummary || update?.message || t("尚未检查 GitHub Release；更新会下载并启动安装包。")} />
-          <TaskProgressBox completedTitle={t("上次更新结果")} progress={updateInstallProgress} title={t("安装包更新进度")} />
-          <Toolbar>
-            <Button onClick={() => void actions.checkUpdate()}>{t("检查更新")}</Button>
-            <Button disabled={updateInstallProgress.active} variant="secondary" onClick={() => void actions.performUpdate()}>
-              {updateInstallProgress.active ? t("正在下载安装包…") : t("下载并运行安装包")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <LogsPanel logs={logs} actions={actions} />
-      <DiagnosticsPanel diagnostics={diagnostics} actions={actions} />
-    </>
-  );
-}
-
-function SettingsScreen({
-  settings,
-  theme,
-  form,
-  onFormChange,
-  actions,
-}: {
-  settings: SettingsResult | null;
-  theme: Theme;
-  form: BackendSettings;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("基础设置")} detail={settings?.settings_path ?? ""} />
-        <CardContent>
-          <div className="theme-row">
-            <div>
-              <strong>{t("界面主题")}</strong>
-              <span>{t("当前为")}{theme === "dark" ? t("深色") : t("浅色")}{t("模式。")}</span>
-            </div>
-            <Button variant="secondary" onClick={actions.toggleTheme}>{t("切换主题")}</Button>
-          </div>
-          <Field label={t("供应商测试模型")}>
-            <Input
-              value={form.relayTestModel}
-              onChange={(event) => onFormChange({ ...form, relayTestModel: event.currentTarget.value })}
-              placeholder={t("例如 gpt-5.4-mini")}
-            />
-          </Field>
-          <div className="settings-block stepwise-settings-block">
-            <div className="section-title">Stepwise</div>
-            <div className="stepwise-settings-section">{t("连接")}</div>
-            <div className="form-row">
-              <Field label="Base URL">
-                <Input
-                  value={form.codexAppStepwiseBaseUrl}
-                  onChange={(event) => onFormChange({ ...form, codexAppStepwiseBaseUrl: event.currentTarget.value })}
-                  placeholder="https://api.example.com/v1"
-                />
-              </Field>
-              <Field label="Model">
-                <Input
-                  value={form.codexAppStepwiseModel}
-                  onChange={(event) => onFormChange({ ...form, codexAppStepwiseModel: event.currentTarget.value })}
-                  placeholder={t("例如 gpt-5.4-mini")}
-                />
-              </Field>
-            </div>
-            <Field label="API Key">
-              <Input
-                type="password"
-                value={form.codexAppStepwiseApiKey}
-                onChange={(event) => onFormChange({ ...form, codexAppStepwiseApiKey: event.currentTarget.value })}
-              />
-            </Field>
-            <details className="stepwise-advanced">
-              <summary>{t("高级参数")}</summary>
-              <div className="form-row">
-                <Field label={t("API Key 环境变量")}>
-                  <Input
-                    value={form.codexAppStepwiseApiKeyEnv}
-                    onChange={(event) => onFormChange({ ...form, codexAppStepwiseApiKeyEnv: event.currentTarget.value })}
-                  />
-                </Field>
-                <Field label={t("最多建议数")}>
-                  <Input
-                    max={6}
-                    min={0}
-                    type="number"
-                    value={form.codexAppStepwiseMaxItems}
-                    onChange={(event) =>
-                      onFormChange({ ...form, codexAppStepwiseMaxItems: clampNumber(Number(event.currentTarget.value), 0, 6) })
-                    }
-                  />
-                </Field>
-              </div>
-              <div className="form-row">
-                <Field label={t("超时毫秒")}>
-                  <Input
-                    min={1000}
-                    type="number"
-                    value={form.codexAppStepwiseTimeoutMs}
-                    onChange={(event) =>
-                      onFormChange({ ...form, codexAppStepwiseTimeoutMs: clampNumber(Number(event.currentTarget.value), 1000, 60000) })
-                    }
-                  />
-                </Field>
-                <Field label={t("最大输入字符")}>
-                  <Input
-                    min={1000}
-                    type="number"
-                    value={form.codexAppStepwiseMaxInputChars}
-                    onChange={(event) =>
-                      onFormChange({ ...form, codexAppStepwiseMaxInputChars: clampNumber(Number(event.currentTarget.value), 1000, 24000) })
-                    }
-                  />
-                </Field>
-              </div>
-              <Field label={t("最大输出 tokens")}>
-                <Input
-                  min={100}
-                  type="number"
-                  value={form.codexAppStepwiseMaxOutputTokens}
-                  onChange={(event) =>
-                    onFormChange({ ...form, codexAppStepwiseMaxOutputTokens: clampNumber(Number(event.currentTarget.value), 100, 4000) })
-                  }
-                />
-              </Field>
-            </details>
-            <div className="toolbar stepwise-settings-actions">
-              <Button variant="secondary" onClick={() => void actions.testStepwiseSettings(form)}>{t("测试连接")}</Button>
-              <Button onClick={() => void actions.saveSettings()}>{t("保存设置")}</Button>
-            </div>
-          </div>
-          <div className="settings-block">
-            <label className="check-row">
-              <input
-                checked={form.codexAppImageOverlayEnabled}
-                onChange={(event) =>
-                  onFormChange({ ...form, codexAppImageOverlayEnabled: event.currentTarget.checked })
-                }
-                type="checkbox"
-              />
-              <span>{t("启用 Codex 图片覆盖层")}</span>
-            </label>
-            <div className="form-row">
-              <Field label={t("覆盖图片")}>
-                <Input
-                  value={form.codexAppImageOverlayPath}
-                  onChange={(event) => onFormChange({ ...form, codexAppImageOverlayPath: event.currentTarget.value })}
-                  placeholder={t("选择 png / jpg / webp / gif / bmp")}
-                />
-              </Field>
-              <Toolbar>
-                <Button variant="secondary" onClick={() => void actions.chooseImageOverlayPath()}>
-                  {t("选择图片")}
-                </Button>
-              </Toolbar>
-            </div>
-            <Field label={tf("透明度 {0}%", [form.codexAppImageOverlayOpacity])}>
-              <Input
-                min={1}
-                max={100}
-                type="range"
-                value={form.codexAppImageOverlayOpacity}
-                onChange={(event) =>
-                  onFormChange({
-                    ...form,
-                    codexAppImageOverlayOpacity: clampNumber(Number(event.currentTarget.value), 1, 100),
-                  })
-                }
-              />
-            </Field>
-            <Field label={t("背景适配方式")}>
-              <select
-                className="select-input"
-                value={form.codexAppImageOverlayFitMode}
-                onChange={(event) =>
-                  onFormChange({
-                    ...form,
-                    codexAppImageOverlayFitMode: event.currentTarget.value as ImageOverlayFitMode,
-                  })
-                }
-              >
-                <option value="fill">{t("填充")}</option>
-                <option value="fit">{t("适应")}</option>
-                <option value="stretch">{t("拉伸")}</option>
-                <option value="tile">{t("平铺")}</option>
-                <option value="center">{t("居中")}</option>
-              </select>
-            </Field>
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.saveSettings()}>{t("保存设置")}</Button>
-            <Button variant="secondary" onClick={() => void actions.resetImageOverlaySettings()}>
-              {t("重置背景")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("Codex 启动参数")} detail={t("启动 Codex App 时追加到默认 CDP 参数后。留空则保持默认启动行为。")} />
-        <CardContent>
-          <Field label={t("额外参数")}>
-            <Textarea
-              className="launch-args-input"
-              placeholder="--force_high_performance_gpu"
-              spellCheck={false}
-              value={codexExtraArgsToInput(form.codexExtraArgs)}
-              onChange={(event) =>
-                onFormChange({
-                  ...form,
-                  codexExtraArgs: inputToCodexExtraArgs(event.currentTarget.value),
-                })
-              }
-            />
-          </Field>
-          <p className="field-hint">{t("每行一个参数，例如 --force_high_performance_gpu。不需要填写 open 或 --args。")}</p>
-          <Toolbar>
-            <Button onClick={() => void actions.saveSettings()}>{t("保存设置")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function LogsPanel({ logs, actions }: { logs: LogsResult | null; actions: Actions }) {
-  const lines = splitLogLines(logs?.text ?? "");
-  return (
-    <Panel>
-      <CardHead title={t("最近日志")} detail={logs?.path ?? ""} />
-      <CardContent>
-        <div className="log-lines">
-          {lines.length ? (
-            lines.map((line, index) => (
-              <div className="log-line" key={`${index}-${line.slice(0, 12)}`}>
-                <span>{index + 1}</span>
-                <code>{line || " "}</code>
-              </div>
-            ))
-          ) : (
-            <div className="empty">{t("暂无日志。")}</div>
-          )}
-        </div>
-        <Toolbar>
-          <Button onClick={() => void actions.refreshLogs()}>{t("刷新")}</Button>
-          <Button variant="secondary" onClick={() => void actions.copyLogs()}>
-            {t("复制")}
-          </Button>
-        </Toolbar>
-      </CardContent>
-    </Panel>
-  );
-}
-
-function DiagnosticsPanel({ diagnostics, actions }: { diagnostics: DiagnosticsResult | null; actions: Actions }) {
-  return (
-    <Panel>
-      <CardHead title={t("诊断报告")} detail={t("包含版本、路径、设置和平台信息")} />
-      <CardContent>
-        <Textarea className="log-view tall" readOnly value={diagnostics?.report ?? t("尚未生成诊断报告。")} />
-        <Toolbar>
-          <Button onClick={() => void actions.refreshDiagnostics()}>{t("重新生成")}</Button>
-          <Button variant="secondary" onClick={() => void actions.copyDiagnostics()}>
-            {t("复制报告")}
-          </Button>
-        </Toolbar>
-      </CardContent>
-    </Panel>
-  );
-}
-
-function RelayProfileList({
-  form,
-  onFormChange,
-  onEdit,
-  disabled = false,
-  actions,
-}: {
-  form: BackendSettings;
-  onFormChange: (value: BackendSettings) => void;
-  onEdit: (id: string) => void;
-  disabled?: boolean;
-  actions: Actions;
-}) {
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 8 },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  );
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    const next = reorderRelayProfiles(form, String(active.id), String(over.id));
-    if (next !== form) onFormChange(next);
-  };
-  return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-      <SortableContext items={form.relayProfiles.map((profile) => profile.id)} strategy={verticalListSortingStrategy}>
-        <div className="relay-profile-list">
-          {form.relayProfiles.map((profile, index) => (
-            <SortableRelayProfileCard
-              actions={actions}
-              form={form}
-              index={index}
-              key={profile.id}
-              onEdit={onEdit}
-              onFormChange={onFormChange}
-              disabled={disabled}
-              profile={profile}
-            />
-          ))}
-        </div>
-      </SortableContext>
-    </DndContext>
-  );
-}
-
-function SortableRelayProfileCard({
-  form,
-  profile,
-  index,
-  onFormChange,
-  onEdit,
-  disabled = false,
-  actions,
-}: {
-  form: BackendSettings;
-  profile: RelayProfile;
-  index: number;
-  onFormChange: (value: BackendSettings) => void;
-  onEdit: (id: string) => void;
-  disabled?: boolean;
-  actions: Actions;
-}) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: profile.id });
-  const active = profile.id === form.activeRelayId;
-  const style: CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-  };
-
-  return (
-    <div
-      className={`relay-profile-card ${active ? "active" : ""} ${isDragging ? "dragging" : ""}`}
-      data-relay-profile-id={profile.id}
-      key={profile.id}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") onEdit(profile.id);
-      }}
-      ref={setNodeRef}
-      style={style}
-      tabIndex={0}
-    >
-      <button
-        aria-label={t("拖动排序")}
-        className="relay-drag"
-        title={t("拖动排序")}
-        type="button"
-        {...attributes}
-        {...listeners}
-      >
-        <GripVertical className="h-4 w-4" />
-      </button>
-      <span className="relay-index" title={profile.name || t("未命名供应商")}>
-        {providerInitial(profile.name)}
-      </span>
-      <span className="relay-summary">
-        <strong>{profile.name || t("未命名供应商")}</strong>
-        <small>{relayModeLabel(profile.relayMode)} · {relayProtocolLabel(profile.protocol)} · {relayProfileConfigBrief(profile)}</small>
-      </span>
-      <span className="relay-card-actions">
-        <Button
-          className={`relay-use-button ${active ? "active" : ""}`}
-          disabled={disabled}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (disabled) return;
-            const previousActiveRelayId = form.activeRelayId;
-            const next = syncLegacyRelayFields({ ...form, activeRelayId: profile.id });
-            void actions.switchRelayProfile(next, previousActiveRelayId);
-          }}
-          size="sm"
-          title={disabled ? t("供应商切换不可用") : active ? t("当前正在使用") : t("设为当前")}
-          variant={active ? "secondary" : "outline"}
-        >
-          <CheckCircle2 className="h-4 w-4" />
-          {active ? t("使用中") : t("使用")}
-        </Button>
-        <span className="relay-card-extra">
-          <Button
-            disabled={isAggregateRelayProfile(profile)}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (isAggregateRelayProfile(profile)) return;
-              void actions.testRelayProfile(profile);
-            }}
-            size="icon"
-            title={isAggregateRelayProfile(profile) ? t("聚合供应商会在真实对话中轮转成员，请测试成员供应商") : t("发送 hi 测试")}
-            variant="ghost"
-          >
-            <TestTube className="h-4 w-4" />
-          </Button>
-          <Button
-            onClick={(event) => {
-              event.stopPropagation();
-              onEdit(profile.id);
-            }}
-            size="icon"
-            title={t("编辑")}
-            variant="ghost"
-          >
-            <Edit3 className="h-4 w-4" />
-          </Button>
-          <Button
-            onClick={(event) => {
-              event.stopPropagation();
-              onFormChange(duplicateRelayProfile(form, profile.id));
-            }}
-            size="icon"
-            title={t("复制")}
-            variant="ghost"
-          >
-            <Copy className="h-4 w-4" />
-          </Button>
-          <Button
-            disabled={form.relayProfiles.length <= 1}
-            onClick={(event) => {
-              event.stopPropagation();
-              onFormChange(removeRelayProfile(form, profile.id));
-            }}
-            size="icon"
-            title={t("删除供应商")}
-            variant="ghost"
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
-        </span>
-      </span>
-    </div>
-  );
-}
-
-function MarketScriptCard({ script, actions }: { script: ScriptMarketItem; actions: Actions }) {
-  const status = script.updateAvailable ? t("可更新") : script.installed ? tf("已安装 {0}", [script.installedVersion]) : t("未安装");
-  return (
-    <div className="script-market-card">
-      <div className="script-market-title">
-        <div>
-          <strong>{script.name}</strong>
-          <span>{script.author || t("未知作者")}</span>
-        </div>
-        <UiBadge variant={script.updateAvailable ? "default" : script.installed ? "secondary" : "outline"}>{status}</UiBadge>
-      </div>
-      <p className="script-market-description">{script.description || t("暂无描述。")}</p>
-      <div className="script-market-tags">
-        <span className="script-market-tag">v{script.version}</span>
-        {script.tags.map((tag) => (
-          <span className="script-market-tag" key={tag}>{tag}</span>
-        ))}
-      </div>
-      <div className="script-market-actions">
-        <Button onClick={() => void actions.installMarketScript(script.id)} size="sm">
-          <Download className="h-4 w-4" />
-          {script.updateAvailable ? t("更新") : script.installed ? t("重新安装") : t("安装")}
-        </Button>
-        {script.homepage ? (
-          <Button onClick={() => void actions.openExternalUrl(script.homepage)} size="sm" variant="secondary">
-            <ExternalLink className="h-4 w-4" />
-            {t("主页")}
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function RelayProfileDetail({
-  profile,
-  relayFiles,
-  form,
-  isNew = false,
-  onBack,
-  onFormChange,
-  onSaved,
-  actions,
-}: {
-  profile: RelayProfile;
-  relayFiles: RelayFilesResult | null;
-  form: BackendSettings;
-  isNew?: boolean;
-  onBack: () => void;
-  onFormChange: (value: BackendSettings) => void | Promise<void>;
-  onSaved?: () => void;
-  actions: Actions;
-}) {
-  const [draft, setDraft] = useState<RelayProfile>(profile);
-  const [modelWindowRows, setModelWindowRows] = useState<ModelWindowRow[]>(
-    modelWindowRowsFromProfile(profile.modelList, profile.modelWindows || ""),
-  );
-  const isActive = !isNew && profile.id === form.activeRelayId;
-  const profileUsesLiveFiles = relayProfileUsesLiveFiles(profile);
-  useEffect(() => {
-    const nextDraft = isAggregateRelayProfile(profile)
-      ? normalizeAggregateRelayProfile(profile, form)
-      : deriveRelayProfileFromFiles(
-          isActive && profileUsesLiveFiles && relayFiles
-            ? {
-              ...profile,
-              configContents: relayFiles.configContents,
-              authContents: relayFiles.authContents,
-            }
-            : profile,
-        );
-    setDraft(nextDraft);
-    setModelWindowRows(modelWindowRowsFromProfile(nextDraft.modelList, nextDraft.modelWindows || ""));
-  }, [profile.id, profile.modelList, profile.modelWindows, profileUsesLiveFiles, isActive, isNew, relayFiles?.configContents, relayFiles?.authContents]);
-  const validationError = isAggregateRelayProfile(draft) ? aggregateRelayProfileValidation(draft) : null;
-  const draftWithModelRows = () => {
-    const serializedRows = serializeModelWindowRows(modelWindowRows);
-    return { ...draft, modelList: serializedRows.modelList, modelWindows: serializedRows.modelWindows };
-  };
-  const saveDraft = async () => {
-    if (validationError) return;
-    const draftWithWindows = draftWithModelRows();
-    const normalizedDraft = isAggregateRelayProfile(draftWithWindows) ? normalizeAggregateRelayProfile(draftWithWindows, form) : deriveRelayProfileFromFiles(draftWithWindows);
-    const next = isNew
-      ? addRelayProfile(form, normalizedDraft)
-      : updateRelayProfile(form, profile.id, normalizedDraft);
-    await onFormChange(next);
-    if (isActive && relayProfileUsesLiveFiles(normalizedDraft)) {
-      await actions.saveRelayFile(
-        "config",
-        effectiveRelayConfigPreview(normalizedDraft, form, normalizedDraft),
-        true,
-      );
-      await actions.saveRelayFile("auth", normalizedDraft.authContents, true);
-    }
-    onSaved?.();
-  };
-  const switchDraft = () => {
-    if (isNew || !form.relayProfilesEnabled) return;
-    const draftWithWindows = draftWithModelRows();
-    const normalizedDraft = isAggregateRelayProfile(draftWithWindows) ? normalizeAggregateRelayProfile(draftWithWindows, form) : deriveRelayProfileFromFiles(draftWithWindows);
-    const previousActiveRelayId = form.activeRelayId;
-    const next = syncLegacyRelayFields({
-      ...form,
-      relayProfiles: form.relayProfiles.map((item) => (item.id === profile.id ? normalizedDraft : item)),
-      activeRelayId: profile.id,
-    });
-    void actions.switchRelayProfile(next, previousActiveRelayId);
-  };
-  return (
-    <div className="relay-detail-page" key={profile.id}>
-      <div className="relay-detail-sticky">
-        <Toolbar>
-          <Button onClick={onBack} variant="secondary">
-            <ArrowLeft className="h-4 w-4" />
-            {t("返回列表")}
-          </Button>
-          <Button disabled={!!validationError} onClick={() => void saveDraft()} title={validationError || t("保存")}>
-            <Save className="h-4 w-4" />
-            {t("保存")}
-          </Button>
-        </Toolbar>
-      </div>
-        <RelayProfileEditor profile={draft} form={form} isNew={isNew} onProfileChange={setDraft} onSwitch={switchDraft} actions={actions} modelWindowRows={modelWindowRows} setModelWindowRows={setModelWindowRows} />
-      {isAggregateRelayProfile(draft) ? null : (
-      <RelayFileEditors
-        contextProfile={profile}
-        profile={draft}
-        form={form}
-        isActive={isActive}
-        profileId={profile.id}
-        onFormChange={onFormChange}
-        onProfileChange={setDraft}
-        actions={actions}
-      />
-      )}
-    </div>
-  );
-}
-
-function ContextScreen({
-  form,
-  liveEntries,
-  relayFiles,
-  onFormChange,
-  actions,
-}: {
-  form: BackendSettings;
-  liveEntries: CodexContextEntries | null;
-  relayFiles: RelayFilesResult | null;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  return (
-    <Panel fill>
-      <CardHead title={t("Codex 工具与插件")} detail={t("独立管理 Codex 的 MCP、Skills、Plugins；切换任意供应商都会带上。")} />
-      <CardContent>
-        <RelayContextManager
-          form={normalizeSettings(form)}
-          liveEntries={liveEntries}
-          relayFiles={relayFiles}
-          onFormChange={onFormChange}
-          actions={actions}
-        />
-      </CardContent>
-    </Panel>
-  );
-}
-
-function RelayProfileEditor({
-  profile,
-  form,
-  isNew = false,
-  onProfileChange,
-  onSwitch,
-  actions,
-  modelWindowRows,
-  setModelWindowRows,
-}: {
-  profile: RelayProfile;
-  form: BackendSettings;
-  isNew?: boolean;
-  onProfileChange: (value: RelayProfile) => void;
-  onSwitch: () => void;
-  actions: Actions;
-  modelWindowRows: ModelWindowRow[];
-  setModelWindowRows: (value: ModelWindowRow[]) => void;
-}) {
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [doctorResult, setDoctorResult] = useState<ProviderDoctorResult | null>(null);
-  const [doctorOpen, setDoctorOpen] = useState(false);
-  const [doctorRunning, setDoctorRunning] = useState(false);
-  if (isAggregateRelayProfile(profile)) {
-    return (
-      <AggregateRelayProfileEditor
-        profile={profile}
-        form={form}
-        isNew={isNew}
-        onProfileChange={onProfileChange}
-      />
-    );
-  }
-
-  const showApiFields = profile.relayMode !== "official" || profile.officialMixApiKey;
-  const updateDraft = (patch: Partial<RelayProfile>) => {
-    onProfileChange(applyRelayProfilePatchToFiles(profile, patch, { allowGenerateFiles: isNew }));
-  };
-  const updateModelWindowRow = (index: number, patch: Partial<ModelWindowRow>) => {
-    setModelWindowRows(
-      modelWindowRows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)),
-    );
-  };
-  const removeModelWindowRow = (index: number) => {
-    const nextRows = modelWindowRows.filter((_, rowIndex) => rowIndex !== index);
-    setModelWindowRows(nextRows.length ? nextRows : [{ model: "", window: "", imageHandling: "send-as-is" }]);
-  };
-  const addModelWindowRows = (rows: ModelWindowRow[]) => {
-    setModelWindowRows(mergeModelWindowRows(modelWindowRows, rows));
-  };
-  const runProviderDoctor = async () => {
-    setDoctorOpen(true);
-    setDoctorRunning(true);
-    setDoctorResult(null);
-    const serializedRows = serializeModelWindowRows(modelWindowRows);
-    const result = await actions.diagnoseRelayProfile(
-      deriveRelayProfileFromFiles({
-        ...profile,
-        modelList: serializedRows.modelList,
-        modelWindows: serializedRows.modelWindows,
-      }),
-    );
-    setDoctorResult(result);
-    setDoctorRunning(false);
-  };
-  return (
-    <div className="relay-profile-editor">
-      <div className="relay-editor-head">
-        <div>
-          <strong>{profile.name || t("未命名供应商")}</strong>
-          <span>{relayProfileEditorStatus(profile, form, isNew)}</span>
-        </div>
-        {isNew ? null : (
-          <Button
-            disabled={!form.relayProfilesEnabled || actions.relaySwitching}
-            onClick={onSwitch}
-            title={!form.relayProfilesEnabled ? t("供应商配置总开关已关闭") : actions.relaySwitching ? t("供应商切换中") : undefined}
-            variant={profile.id === form.activeRelayId ? "secondary" : "default"}
-          >
-            {actions.relaySwitching ? t("切换中") : profile.id === form.activeRelayId ? t("使用中") : t("设为当前")}
-          </Button>
-        )}
-      </div>
-      {isNew ? (
-        <ProviderPresetSelector
-          onSelect={(patch: PresetPatch) => {
-            updateDraft(patch as unknown as Partial<RelayProfile>);
-          }}
+      {pendingResourceImport ? (
+        <ResourceImportDialog
+          busy={resourceImportBusy}
+          pending={pendingResourceImport}
+          onConfirm={(options) => void confirmPendingResourceImport(options)}
+          onDismiss={() => void dismissPendingResourceImport()}
         />
       ) : null}
-      <div className="relay-fields">
-        <Field className="relay-field-name" label={t("名称")}>
-          <Input
-            value={profile.name}
-            onChange={(event) => updateDraft({ name: event.currentTarget.value })}
-          />
-        </Field>
-        <Field className="relay-field-mode" label={t("接入模式")}>
-          <select
-            className="field-select"
-            value={profile.relayMode}
-            onChange={(event) => {
-              const relayMode = event.currentTarget.value as RelayMode;
-              updateDraft(relayMode === "official" ? { relayMode, officialMixApiKey: false } : { relayMode });
-            }}
-          >
-            <option value="official">{t("官方登录")}</option>
-            <option value="pureApi">{t("纯 API")}</option>
-          </select>
-        </Field>
-        <Field className="relay-field-config-model" label={t("配置模型")}>
-          <Input
-            value={profile.model}
-            onChange={(event) => updateDraft({ model: event.currentTarget.value })}
-            placeholder={t("例如 deepseek-v4-pro")}
-          />
-          <p className="field-hint">
-            {t("默认启动 Codex 时使用的模型名，请勿带后缀；上下文窗口请在下方「模型列表」中按模型单独配置。")}
-          </p>
-        </Field>
-        <Field className="relay-field-goals" label={t("Codex 目标")}>
-          <label className="inline-check">
-            <input
-              checked={configHasCodexGoalsFeature(profile.configContents)}
-              onChange={(event) =>
-                updateDraft({
-                  configContents: setCodexGoalsFeatureInConfig(profile.configContents, event.currentTarget.checked),
-                })
-              }
-              type="checkbox"
-            />
-            <span>{t("启用目标功能")}</span>
-          </label>
-        </Field>
-        <div className="relay-advanced-toggle">
-          <Button
-            aria-expanded={showAdvanced}
-            onClick={() => setShowAdvanced((current) => !current)}
-            size="sm"
-            type="button"
-            variant="secondary"
-          >
-            <Settings className="h-4 w-4" />
-            {t("更多选项")}
-          </Button>
-        </div>
-        {showAdvanced ? (
-          <div className="relay-advanced-fields">
-            <Field className="relay-field-test-model" label={t("测试模型")}>
-              <Input
-                value={profile.testModel}
-                onChange={(event) => updateDraft({ testModel: event.currentTarget.value })}
-                placeholder={tf("留空使用默认：{0}", [form.relayTestModel || defaultSettings.relayTestModel])}
-              />
-            </Field>
-            <Field className="relay-field-context-window" label={t("上下文大小")}>
-              <Input
-                inputMode="numeric"
-                value={profile.contextWindow}
-                onChange={(event) => updateDraft({ contextWindow: event.currentTarget.value.replace(/[^\d]/g, "") })}
-                placeholder={t("留空不改写，例如 200000")}
-              />
-            </Field>
-            <Field className="relay-field-auto-compact" label={t("压缩上下文大小")}>
-              <Input
-                inputMode="numeric"
-                value={profile.autoCompactLimit}
-                onChange={(event) => updateDraft({ autoCompactLimit: event.currentTarget.value.replace(/[^\d]/g, "") })}
-                placeholder={t("留空不改写，例如 160000")}
-              />
-            </Field>
-          </div>
-        ) : null}
-        {profile.relayMode === "official" ? (
-          <Field className="relay-field-official-key" label="API Key">
-            <label className="inline-check">
-              <input
-                checked={profile.officialMixApiKey}
-                onChange={(event) => updateDraft({ officialMixApiKey: event.currentTarget.checked })}
-                type="checkbox"
-              />
-              <span>{t("混入 API KEY")}</span>
-            </label>
-          </Field>
-        ) : null}
-        {showApiFields ? (
-          <div className="relay-api-fields">
-            <Field className="relay-field-base-url" label="Base URL">
-              <Input
-                value={profile.baseUrl}
-                onChange={(event) => updateDraft({ baseUrl: event.currentTarget.value })}
-                placeholder={t("填写中转服务 Base URL")}
-              />
-            </Field>
-            <Field className="relay-field-key" label="Key">
-              <Input
-                type="password"
-                value={profile.apiKey}
-                onChange={(event) => updateDraft({ apiKey: event.currentTarget.value })}
-                placeholder={t("输入中转服务的 API Key")}
-              />
-            </Field>
-            <Field className="relay-field-protocol" label={t("上游协议")}>
-              <div className="protocol-options">
-                <button
-                  className={`protocol-option ${profile.protocol === "responses" ? "active" : ""}`}
-                  onClick={() => updateDraft({ protocol: "responses" })}
-                  type="button"
-                >
-                  Responses API
-                </button>
-                <button
-                  className={`protocol-option ${profile.protocol === "chatCompletions" ? "active" : ""}`}
-                  onClick={() => updateDraft({ protocol: "chatCompletions" })}
-                  type="button"
-                >
-                  Chat Completions
-                </button>
-              </div>
-            </Field>
-          </div>
-        ) : null}
-        {showApiFields ? (
-          <div className="provider-doctor">
-            <div className="provider-doctor-head">
-              <div>
-                <strong>Provider Doctor</strong>
-                <span>{t("检查配置、模型列表和一次真实请求，定位供应商不可用原因。")}</span>
-              </div>
-              <Button onClick={() => void runProviderDoctor()} size="sm" type="button" variant="secondary">
-                <Stethoscope className="h-4 w-4" />
-                {t("诊断供应商")}
-              </Button>
-            </div>
-            <span>{doctorResult?.summary ?? t("点击后会打开诊断弹框，按步骤检查供应商。")}</span>
-          </div>
-        ) : null}
-        {showApiFields ? (
-          <Field className="relay-field-model-list" label={t("模型列表")}>
-            <div className="relay-model-row-editor">
-              <div className="relay-model-row relay-model-row-head">
-                <span>{t("模型名称")}</span>
-                <span>{t("上下文窗口")}</span>
-                <span />
-              </div>
-              {modelWindowRows.map((row, index) => (
-                <div className="relay-model-row" key={`${index}-${row.model}`}>
-                  <Input
-                    value={row.model}
-                    onChange={(event) => updateModelWindowRow(index, { model: event.currentTarget.value })}
-                    placeholder="deepseek/deepseek-v4-flash"
-                  />
-                  <Input
-                    value={row.window}
-                    onChange={(event) => updateModelWindowRow(index, { window: event.currentTarget.value })}
-                    placeholder="1M"
-                  />
-                  <Button
-                    aria-label={t("删除模型")}
-                    onClick={() => removeModelWindowRow(index)}
-                    size="icon"
-                    title={t("删除模型")}
-                    type="button"
-                    variant="ghost"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-            <div className="relay-model-list-tools">
-              <Button
-                onClick={() => setModelWindowRows([...modelWindowRows, { model: "", window: "", imageHandling: "send-as-is" }])}
-                size="sm"
-                type="button"
-                variant="secondary"
-              >
-                <Plus className="h-4 w-4" />
-                {t("添加模型")}
-              </Button>
-              <Button
-                onClick={async () => {
-                  const serializedRows = serializeModelWindowRows(modelWindowRows);
-                  const models = await actions.fetchRelayProfileModels({
-                    ...profile,
-                    modelList: serializedRows.modelList,
-                    modelWindows: serializedRows.modelWindows,
-                  });
-                  if (models?.length) {
-                    addModelWindowRows(models.map((model) => ({ model, window: "", imageHandling: "send-as-is" })));
-                  }
-                }}
-                size="sm"
-                type="button"
-                variant="secondary"
-              >
-                <Download className="h-4 w-4" />
-                {t("从上游获取")}
-              </Button>
-            </div>
-            <p className="field-hint">
-              {t("每行一个模型；上下文窗口可填")} <code>1M</code>{t("、")}<code>200K</code> {t("或")} <code>1000000</code>{t("，留空表示使用 Codex 默认长度。")}
-            </p>
-          </Field>
-        ) : null}
-        {showApiFields ? (
-          <Field className="relay-field-user-agent" label="User-Agent">
-            <Input
-              value={profile.userAgent}
-              onChange={(event) => updateDraft({ userAgent: event.currentTarget.value })}
-              placeholder={t("留空使用默认值")}
-            />
-          </Field>
-        ) : null}
-      </div>
-      {showApiFields && profile.protocol === "chatCompletions" ? (
-        <div className="hint-line relay-protocol-hint">
-          <MessageCircle className="h-4 w-4" />
-          <span>{t("此上游会通过本地 127.0.0.1:57321 转成 Responses API，需要从 Codex++ 启动 Codex。")}</span>
-        </div>
-      ) : null}
-      <div className="hint-line relay-protocol-hint">
-        <ShieldCheck className="h-4 w-4" />
-        <span>{relayProfileModeHelp(profile)}</span>
-      </div>
-      {doctorOpen ? (
-        <ProviderDoctorModal
-          result={doctorResult}
-          running={doctorRunning}
-          onClose={() => {
-            if (!doctorRunning) setDoctorOpen(false);
-          }}
+      {pendingDreamSkinCommunity ? (
+        <DreamSkinCommunityLinkDialog
+          installPending={dreamSkinCommunityInstalling}
+          versionId={pendingDreamSkinCommunity}
+          onConfirm={() => void confirmPendingDreamSkinCommunity()}
+          onDismiss={() => void dismissPendingDreamSkinCommunity()}
         />
       ) : null}
-    </div>
-  );
-}
-
-function AggregateRelayProfileEditor({
-  profile,
-  form,
-  isNew = false,
-  onProfileChange,
-}: {
-  profile: RelayProfile;
-  form: BackendSettings;
-  isNew?: boolean;
-  onProfileChange: (value: RelayProfile) => void;
-}) {
-  const candidates = aggregateMemberCandidates(form, profile.id);
-  const aggregate = normalizeAggregateConfig(profile.aggregate, candidates);
-  const memberIds = new Set(aggregate.members.map((member) => member.profileId));
-  const updateAggregate = (nextAggregate: RelayAggregateConfig) => {
-    onProfileChange(normalizeAggregateRelayProfile({ ...profile, aggregate: nextAggregate }, form));
-  };
-  const toggleMember = (profileId: string, checked: boolean) => {
-    const members = checked
-      ? [...aggregate.members, { profileId, weight: 1 }]
-      : aggregate.members.filter((member) => member.profileId !== profileId);
-    updateAggregate({ ...aggregate, members });
-  };
-  const updateWeight = (profileId: string, weight: number) => {
-    updateAggregate({
-      ...aggregate,
-      members: aggregate.members.map((member) =>
-        member.profileId === profileId ? { ...member, weight: clampAggregateWeight(weight) } : member,
-      ),
-    });
-  };
-  const totalWeight = aggregate.members.reduce((total, member) => total + clampAggregateWeight(member.weight), 0);
-
-  return (
-    <div className="relay-profile-editor aggregate-editor">
-      <div className="relay-editor-head">
-        <div>
-          <strong>{profile.name || t("未命名聚合供应商")}</strong>
-          <span>{isNew ? t("选择已有供应商作为成员，保存后写入 settings payload") : t("聚合配置只引用已有供应商，不复制 Key 和配置文件")}</span>
-        </div>
-        <UiBadge variant="secondary">{t("聚合")}</UiBadge>
-      </div>
-      <div className="relay-fields aggregate-fields">
-        <Field className="relay-field-name" label={t("名称")}>
-          <Input
-            value={profile.name}
-            onChange={(event) => onProfileChange({ ...profile, name: event.currentTarget.value })}
-            placeholder={t("例如 主力聚合池")}
+      {pendingExtensionPrepared ? (
+        <Suspense fallback={null}>
+          <CommunityInstallDialog
+            initialEnabled={settings?.user_scripts?.scripts?.find((script) =>
+              script.key === `user:${pendingExtensionPrepared.id}` &&
+              script.package?.repo?.toLowerCase() === pendingExtensionPrepared.repo.toLowerCase()
+            )?.enabled}
+            onCancel={cancelPendingExtensionInstall}
+            onInstall={(enable) => void confirmPendingExtensionInstall(enable)}
+            prepared={pendingExtensionPrepared}
           />
-        </Field>
-        <Field className="relay-field-test-model" label={t("测试模型")}>
-          <Input
-            value={profile.testModel}
-            onChange={(event) => onProfileChange({ ...profile, testModel: event.currentTarget.value })}
-            placeholder={tf("留空使用默认：{0}", [form.relayTestModel || defaultSettings.relayTestModel])}
-          />
-        </Field>
-        <Field className="aggregate-strategy-field" label={t("聚合策略")}>
-          <select
-            className="field-select"
-            value={aggregate.strategy}
-            onChange={(event) => updateAggregate({ ...aggregate, strategy: event.currentTarget.value as RelayAggregateStrategy })}
-          >
-            {aggregateStrategyOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
-      <div className="aggregate-strategy-grid">
-        {aggregateStrategyOptions.map((option) => (
-          <button
-            className={`mode-option aggregate-strategy-option ${aggregate.strategy === option.value ? "active" : ""}`}
-            key={option.value}
-            onClick={() => updateAggregate({ ...aggregate, strategy: option.value })}
-            type="button"
-          >
-            <strong>{option.label}</strong>
-            <span>{option.description}</span>
-          </button>
-        ))}
-      </div>
-      <div className="aggregate-members">
-        <div className="aggregate-members-head">
-          <div>
-            <strong>{t("成员供应商")}</strong>
-            <span>{t("只能勾选已填写 Base URL / Key 的 API 供应商，聚合供应商不会作为成员。")}</span>
-          </div>
-          <UiBadge variant="outline">{aggregate.members.length} / {candidates.length}</UiBadge>
-        </div>
-        {candidates.length ? (
-          <div className="aggregate-member-list">
-            {candidates.map((candidate) => {
-              const member = aggregate.members.find((item) => item.profileId === candidate.id);
-              const checked = memberIds.has(candidate.id);
-              return (
-                <label className={`aggregate-member-row ${checked ? "selected" : ""}`} key={candidate.id}>
-                  <input
-                    checked={checked}
-                    onChange={(event) => toggleMember(candidate.id, event.currentTarget.checked)}
-                    type="checkbox"
-                  />
-                  <span className="aggregate-member-summary">
-                    <strong>{candidate.name || t("未命名供应商")}</strong>
-                    <small>{relayModeLabel(candidate.relayMode)} · {relayProtocolLabel(candidate.protocol)} · {relayProfileConfigBrief(candidate)}</small>
-                  </span>
-                  <span className="aggregate-weight-box">
-                    <span>{t("权重")}</span>
-                    <Input
-                      disabled={!checked}
-                      min={1}
-                      onChange={(event) => updateWeight(candidate.id, Number.parseInt(event.currentTarget.value, 10))}
-                      type="number"
-                      value={String(member?.weight ?? 1)}
-                    />
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="empty">{t("先添加至少 1 个已填写 Base URL / Key 的 API 供应商，再创建聚合供应商。")}</div>
-        )}
-      </div>
-      <div className="relay-grid compact aggregate-preview">
-        <Metric label={t("策略")} value={aggregateStrategyLabel(aggregate.strategy)} />
-        <Metric label={t("成员数量")} value={tf("{0} 个", [aggregate.members.length])} />
-        <Metric label={t("总权重")} value={`${totalWeight}`} />
-        <Metric label={t("序列化字段")} value="aggregate.strategy / aggregate.members" />
-      </div>
-      <div className="hint-line relay-protocol-hint">
-        <ShieldCheck className="h-4 w-4" />
-        <span>{aggregateStrategyHelp(aggregate.strategy)}</span>
-      </div>
-    </div>
-  );
-}
-
-function RelayContextManager({
-  form,
-  liveEntries,
-  relayFiles,
-  onFormChange,
-  actions,
-}: {
-  form: BackendSettings;
-  liveEntries: CodexContextEntries | null;
-  relayFiles: RelayFilesResult | null;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  const entries = contextEntriesWithLiveEntries(form, liveEntries);
-  const [activeKind, setActiveKind] = useState<ContextKind>("mcp");
-  const [editor, setEditor] = useState<{ kind: ContextKind; entry?: CodexContextEntry } | null>(null);
-  const visibleEntries = contextEntriesByKind(entries, activeKind);
-  const label = contextKindLabel(activeKind);
-
-  const saveEntry = async (kind: ContextKind, id: string, tomlBody: string) => {
-    const next = await actions.upsertContextEntry(form, kind, id, tomlBody);
-    if (!next) return;
-    onFormChange(next);
-    setEditor(null);
-  };
-
-  const toggleContextEntryEnabled = async (entry: CodexContextEntry) => {
-    const nextBody = setContextEntryEnabled(entry.tomlBody, !entry.enabled);
-    const next = await actions.upsertContextEntry(form, entry.kind, entry.id, nextBody);
-    if (!next) return;
-    onFormChange(next);
-    const syncResult = await actions.syncLiveContextEntries(next, true);
-    if (syncResult && isSuccessStatus(syncResult.status)) {
-      void actions.refreshRelayFiles();
-    }
-  };
-
-  const deleteEntry = async (entry: CodexContextEntry) => {
-    const next = await actions.deleteContextEntry(form, entry.kind, entry.id);
-    if (!next) return;
-    onFormChange(next);
-  };
-
-  return (
-    <div className="relay-context-panel">
-      <div className="relay-context-head">
-        <div>
-          <strong>{t("Codex 工具与插件")}</strong>
-          <span>{t("MCP、Skills、Plugins 作为全局配置独立管理，切换任意供应商都会合并。")}</span>
-        </div>
-        <div className="relay-context-head-actions">
-          <Button onClick={() => setEditor({ kind: activeKind })} size="sm" variant="secondary">
-            <Plus className="h-4 w-4" />
-            {t("新增")}{label}
-          </Button>
-        </div>
-      </div>
-      <div className="segmented">
-        {contextKindOptions.map((option) => (
-          <button
-            className={activeKind === option.kind ? "active" : ""}
-            key={option.kind}
-            onClick={() => setActiveKind(option.kind)}
-            type="button"
-          >
-            <span>{option.label}</span>
-            <small>{contextEntriesByKind(entries, option.kind).length}</small>
-          </button>
-        ))}
-      </div>
-      <div className="relay-context-summary">
-        {t("当前共有")} {visibleEntries.length} {t("个")}{label}{t("；这些条目独立于供应商保存，会写入所有供应商切换后的 config.toml。")}
-      </div>
-      <div className="relay-context-list">
-        {visibleEntries.length ? (
-          visibleEntries.map((entry) => (
-            <div className="relay-context-row" key={`${entry.kind}-${entry.id}`}>
-              <strong className="context-title">{entry.title || entry.id}</strong>
-              <div className="relay-context-actions">
-                <button
-                  aria-checked={entry.enabled}
-                  aria-label={`contextEnabledSwitch-${entry.kind}-${entry.id}`}
-                  className={`context-enabled-switch ${entry.enabled ? "active" : ""}`}
-                  onClick={() => void toggleContextEntryEnabled(entry)}
-                  role="switch"
-                  title={entry.enabled ? t("禁用此扩展项") : t("启用此扩展项")}
-                  type="button"
-                >
-                  <span className="context-switch-track" aria-hidden="true">
-                    <span className="context-switch-thumb" />
-                  </span>
-                </button>
-                <Button onClick={() => setEditor({ kind: entry.kind, entry })} size="icon" title={t("编辑扩展项")} variant="ghost">
-                  <Edit3 className="h-4 w-4" />
-                </Button>
-                <Button
-                  className="relay-context-delete"
-                  onClick={() => void deleteEntry(entry)}
-                  size="icon"
-                  title={t("删除扩展项")}
-                  variant="ghost"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          ))
-        ) : (
-          <div className="empty">{t("暂无")}{label}{t("，可以从通用配置文件或这里新增。")}</div>
-        )}
-      </div>
-      {editor ? (
-        <ContextEntryEditor
-          entry={editor.entry}
-          kind={editor.kind}
-          onCancel={() => setEditor(null)}
-          onSave={(kind, id, tomlBody) => void saveEntry(kind, id, tomlBody)}
-        />
+        </Suspense>
       ) : null}
     </div>
+    </OpenAgentConfig.Provider>
+    </GatewayNavContext.Provider>
   );
 }
 
-function ContextEntryEditor({
-  kind,
-  entry,
-  onCancel,
-  onSave,
-}: {
-  kind: ContextKind;
-  entry?: CodexContextEntry;
-  onCancel: () => void;
-  onSave: (kind: ContextKind, id: string, tomlBody: string) => void;
-}) {
-  const [draftKind, setDraftKind] = useState<ContextKind>(entry?.kind ?? kind);
-  const [id, setId] = useState(entry?.id ?? "");
-  const [tomlBody, setTomlBody] = useState(entry?.tomlBody ?? "");
-  const canSave = id.trim().length > 0;
-
-  return (
-    <div className="context-editor">
-      <div className="context-editor-fields">
-        <Field label={t("类型")}>
-          <select
-            className="field-select"
-            disabled={!!entry}
-            value={draftKind}
-            onChange={(event) => setDraftKind(event.currentTarget.value as ContextKind)}
-          >
-            {contextKindOptions.map((option) => (
-              <option key={option.kind} value={option.kind}>{option.label}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label="ID">
-          <Input
-            disabled={!!entry}
-            value={id}
-            onChange={(event) => setId(event.currentTarget.value.trim())}
-            placeholder={t("例如 context7")}
-          />
-        </Field>
-      </div>
-      <Field label={t("TOML 配置体")}>
-        <Textarea
-          className="context-editor-textarea"
-          value={tomlBody}
-          onChange={(event) => setTomlBody(event.currentTarget.value)}
-          placeholder={t("只填写表头下面的内容，例如：\ncommand = \"npx\"\nargs = [\"-y\", \"@upstash/context7-mcp\"]")}
-          spellCheck={false}
-        />
-      </Field>
-      <Toolbar>
-        <Button disabled={!canSave} onClick={() => onSave(draftKind, id.trim(), tomlBody)} size="sm">
-          <Save className="h-4 w-4" />
-          {t("保存扩展项")}
-        </Button>
-        <Button onClick={onCancel} size="sm" variant="secondary">{t("取消")}</Button>
-      </Toolbar>
-    </div>
-  );
-}
-
-function SyncedTextarea({
-  value,
-  onValueChange,
-  className,
-}: {
-  value: string;
-  onValueChange: (value: string) => void;
-  className?: string;
-}) {
-  const [localValue, setLocalValue] = useState(value);
-  const isFocusedRef = useRef(false);
-  const latestExternalValueRef = useRef(value);
-
-  useEffect(() => {
-    latestExternalValueRef.current = value;
-    if (!isFocusedRef.current) {
-      setLocalValue(value);
-    }
-  }, [value]);
-
-  return (
-    <Textarea
-      className={className}
-      value={localValue}
-      onBlur={() => {
-        isFocusedRef.current = false;
-        setLocalValue(latestExternalValueRef.current);
-      }}
-      onChange={(event) => {
-        const next = event.currentTarget.value;
-        setLocalValue(next);
-        onValueChange(next);
-      }}
-      onFocus={() => {
-        isFocusedRef.current = true;
-      }}
-      spellCheck={false}
-    />
-  );
-}
-
-function RelayFileEditors({
-  contextProfile,
-  profile,
-  form,
-  isActive,
-  profileId,
-  onFormChange,
-  onProfileChange,
-  actions,
-}: {
-  contextProfile: RelayProfile;
-  profile: RelayProfile;
-  form: BackendSettings;
-  isActive: boolean;
-  profileId: string;
-  onFormChange: (value: BackendSettings) => void;
-  onProfileChange: (value: RelayProfile) => void;
-  actions: Actions;
-}) {
-  const configPreview = effectiveRelayConfigPreview(profile, form, contextProfile);
-  const entries = contextEntriesForProfile(form, contextProfile);
-  return (
-    <div className="relay-file-grid">
-      <div className="relay-file-panel">
-        <div className="relay-file-head">
-          <div>
-            <strong>{t("config.toml 预览")}</strong>
-            <span>{isActive ? t("当前供应商切换后会写入的预览；上下文开关变化会立即反映") : t("切换到此供应商时会写入的预览；上下文开关变化会立即反映")}</span>
-          </div>
-        </div>
-        <SyncedTextarea
-          className="relay-file-textarea"
-          value={configPreview}
-          onValueChange={(value) => {
-            const withoutCommon = stripCommonConfigTextFallback(
-              value,
-              relayCombinedCommonConfig(form),
-            );
-            const configContents = stripContextEntriesFromConfig(withoutCommon, entries);
-            onProfileChange(deriveRelayProfileFromFiles({
-              ...profile,
-              configContents,
-            }));
-          }}
-        />
-      </div>
-      <div className="relay-file-panel">
-        <div className="relay-file-head">
-          <div>
-            <strong>{t("通用配置文件")}</strong>
-            <span>{t("只保留非 MCP、Skills、Plugins 的跨供应商配置；工具与插件在独立页面管理。")}</span>
-          </div>
-          <Button
-            onClick={async () => {
-              const extracted = await actions.extractRelayCommonConfig(profile.configContents || "");
-              if (!extracted) return;
-              const split = splitContextConfigText(extracted.commonConfigContents || "");
-              if (!split.common.trim() && !split.context.trim()) {
-                await actions.showMessage(t("通用配置文件"), t("当前供应商 config.toml 里没有可提取的通用配置。"), "failed");
-                return;
-              }
-              const promotedProfile = {
-                ...profile,
-                configContents: extracted.profileConfigContents,
-              };
-              const next = syncLegacyRelayFields({
-                ...form,
-                relayCommonConfigContents: split.common,
-                relayContextConfigContents: joinTomlSectionsRootFirst([form.relayContextConfigContents || "", split.context]),
-                relayProfiles: form.relayProfiles.map((item) => (item.id === profileId ? promotedProfile : item)),
-              });
-              onFormChange(next);
-              onProfileChange(promotedProfile);
-              await actions.saveSettingsValue(next, false);
-            }}
-            size="sm"
-            type="button"
-            variant="secondary"
-          >
-            <Download className="h-4 w-4" />
-            {t("提取当前供应商配置")}
-          </Button>
-        </div>
-        <SyncedTextarea
-          className="relay-file-textarea"
-          value={form.relayCommonConfigContents}
-          onValueChange={(value) => onFormChange({ ...form, relayCommonConfigContents: value })}
-        />
-      </div>
-      <div className="relay-file-panel">
-        <div className="relay-file-head">
-          <div>
-            <strong>auth.json</strong>
-            <span>{isActive ? t("当前使用中：打开时从 ~/.codex/auth.json 回填，保存后会作为此供应商 auth 存档") : t("切换到此供应商时会写入 ~/.codex/auth.json")}</span>
-          </div>
-        </div>
-        <SyncedTextarea
-          className="relay-file-textarea"
-          value={profile.authContents}
-          onValueChange={(value) => onProfileChange(deriveRelayProfileFromFiles({ ...profile, authContents: value }))}
-        />
-      </div>
-    </div>
-  );
-}
-
-function ProviderDoctorModal({
-  result,
-  running,
-  onClose,
-}: {
-  result: ProviderDoctorResult | null;
-  running: boolean;
-  onClose: () => void;
-}) {
-  const steps = providerDoctorSteps(result, running);
-  const doneCount = steps.filter((step) => step.state === "ok" || step.state === "warning" || step.state === "failed").length;
-  const progress = Math.round((doneCount / steps.length) * 100);
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card provider-doctor-modal">
-        <div className="modal-head">
-          <div>
-            <h2>Provider Doctor</h2>
-            <p>{running ? t("正在诊断供应商，请稍候。") : result?.summary ?? t("诊断已完成。")}</p>
-          </div>
-          <UiBadge variant={result && !isSuccessStatus(result.status) ? "outline" : "secondary"}>
-            {running ? t("诊断中") : result && !isSuccessStatus(result.status) ? t("异常") : t("完成")}
-          </UiBadge>
-        </div>
-        <div className="provider-doctor-progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} role="progressbar">
-          <div style={{ width: `${progress}%` }} />
-        </div>
-        <div className="provider-doctor-step-list">
-          {steps.map((step) => (
-            <div className={`provider-doctor-step ${step.state}`} key={step.id}>
-              <span className="provider-doctor-step-icon">
-                {step.state === "running" ? (
-                  <RefreshCw className="h-4 w-4" />
-                ) : step.state === "ok" ? (
-                  <CheckCircle2 className="h-4 w-4" />
-                ) : step.state === "warning" ? (
-                  <ShieldAlert className="h-4 w-4" />
-                ) : step.state === "failed" ? (
-                  <Info className="h-4 w-4" />
-                ) : (
-                  <span />
-                )}
-              </span>
-              <div>
-                <strong>{step.title}</strong>
-                <small>{step.detail}</small>
-              </div>
-            </div>
-          ))}
-        </div>
-        {result?.recommendation ? <p className="provider-doctor-recommendation">{result.recommendation}</p> : null}
-        <div className="modal-actions">
-          <Button disabled={running} onClick={onClose} variant="secondary">
-            {running ? t("诊断中") : t("关闭")}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-type ProviderDoctorStepState = "pending" | "running" | "ok" | "warning" | "failed";
-
-function providerDoctorSteps(
-  result: ProviderDoctorResult | null,
-  running: boolean,
-): Array<{ id: string; title: string; detail: string; state: ProviderDoctorStepState }> {
-  const base = [
-    { id: "config", title: t("配置完整性"), pending: t("等待检查 Base URL / API Key。") },
-    { id: "models", title: t("模型列表"), pending: t("等待检查 /v1/models。") },
-    { id: "request", title: t("真实请求"), pending: t("等待发送一次测试请求。") },
-    { id: "recommendation", title: t("处理建议"), pending: t("等待生成建议。") },
-  ];
-  if (!result) {
-    return base.map((step, index) => ({
-      id: step.id,
-      title: step.title,
-      detail: index === 0 && running ? t("正在检查配置完整性…") : step.pending,
-      state: index === 0 && running ? "running" : "pending",
-    }));
-  }
-  const checks = new Map(result.checks.map((check) => [check.id, check]));
-  return base.map((step) => {
-    if (step.id === "recommendation") {
-      return {
-        id: step.id,
-        title: step.title,
-        detail: result.recommendation || step.pending,
-        state: result.status === "failed" ? "warning" : "ok",
-      };
-    }
-    const check = checks.get(step.id);
-    if (!check) {
-      return {
-        id: step.id,
-        title: step.title,
-        detail: step.id === "models" || step.id === "request" ? t("该步骤未执行。") : step.pending,
-        state: "pending",
-      };
-    }
-    return {
-      id: step.id,
-      title: check.title || step.title,
-      detail: check.detail,
-      state: check.status === "ok" ? "ok" : check.status === "warning" ? "warning" : "failed",
-    };
-  });
-}
-
-function ModeSelector({ launchMode, actions }: { launchMode: LaunchMode; actions: Actions }) {
-  return (
-    <div className="mode-grid">
-      <button
-        className={`mode-option ${launchMode === "relay" ? "active" : ""}`}
-        onClick={() => void actions.setLaunchMode("relay")}
-        type="button"
-      >
-        <strong>{t("兼容增强")}</strong>
-        <span>{t("适合官方登录或官方混入 API Key；保留会话删除、导出、项目移动和用户脚本，关闭插件市场相关增强。")}</span>
-      </button>
-      <button
-        className={`mode-option ${launchMode === "patch" ? "active" : ""}`}
-        onClick={() => void actions.setLaunchMode("patch")}
-        type="button"
-      >
-        <strong>{t("完整增强")}</strong>
-        <span>{t("适合纯 API；启用插件市场、会话删除导出、项目移动等全部页面能力。")}</span>
-      </button>
-    </div>
-  );
-}
-
-function FeatureItem({ title, detail, enabled }: { title: string; detail: string; enabled: boolean }) {
-  return (
-    <div className="feature-item">
-      <div>
-        <strong>{title}</strong>
-        <span>{detail}</span>
-      </div>
-      <Badge status={enabled ? "ok" : "disabled"} />
-    </div>
-  );
-}
-
-function FeatureGroup({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
-  return (
-    <section className="feature-group">
-      <div className="feature-group-head">
-        <strong>{title}</strong>
-        <small>{detail}</small>
-      </div>
-      <div className="feature-switch-grid">{children}</div>
-    </section>
-  );
-}
-
-function FeatureToggle({
-  title,
-  detail,
-  checked,
-  disabled = false,
-  onChange,
-}: {
-  title: string;
-  detail: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (value: boolean) => void;
-}) {
-  return (
-    <label className={`feature-toggle ${disabled ? "disabled" : ""}`}>
-      <input
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.currentTarget.checked)}
-        type="checkbox"
-      />
-      <span>
-        <strong>{title}</strong>
-        <small>{detail}</small>
-      </span>
-      <Badge status={!disabled && checked ? "ok" : "disabled"} />
-    </label>
-  );
-}
-
-function formatBytes(bytes: number) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  let value = bytes;
-  let index = 0;
-  while (value >= 1024 && index < units.length - 1) {
-    value /= 1024;
-    index += 1;
-  }
-  return `${value >= 10 || index === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
-}
-
-function GuideList({ items }: { items: string[] }) {
-  return (
-    <div className="guide-list">
-      {items.map((item, index) => (
-        <div className="guide-step" key={item}>
-          <span>{index + 1}</span>
-          <p>{item}</p>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function NoticeDialog({
-  notice,
-  onClose,
-}: {
-  notice: { title: string; message: string; status?: Status };
-  onClose: () => void;
-}) {
-  useEffect(() => {
-    const timer = window.setTimeout(onClose, 4200);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  return (
-    <div className="toast-wrap" role="status" aria-live="polite">
-      <div className={`toast-card ${notice.status === "failed" ? "failed" : ""}`}>
-        <div className="toast-progress" />
-        <div className="toast-icon">
-          {notice.status === "failed" ? <Bell className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
-        </div>
-        <div className="toast-body">
-          <h2>{notice.title}</h2>
-          <p>{notice.message}</p>
-        </div>
-        <button className="toast-close" onClick={onClose} type="button">×</button>
-      </div>
-    </div>
-  );
-}
-
-function ConfirmDialog({
-  confirm,
-  onConfirm,
-  onCancel,
-}: {
-  confirm: { title: string; message: string; confirmText: string; cancelText: string };
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card">
-        <div className="modal-head">
-          <div>
-            <h2>{confirm.title}</h2>
-            <p className="modal-message">{confirm.message}</p>
-          </div>
-          <button className="toast-close" onClick={onCancel} type="button">×</button>
-        </div>
-        <Toolbar>
-          <Button onClick={onConfirm}>
-            <Trash2 className="h-4 w-4" />
-            {confirm.confirmText}
-          </Button>
-          <Button onClick={onCancel} variant="secondary">{confirm.cancelText}</Button>
-        </Toolbar>
-      </div>
-    </div>
-  );
-}
-
-function PendingProviderImportDialog({
-  request,
-  onConfirm,
-  onDismiss,
-}: {
-  request: ProviderImportRequest;
-  onConfirm: () => void;
-  onDismiss: () => void;
-}) {
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card provider-import-modal">
-        <div className="modal-head">
-          <div>
-            <h2>{t("导入 Codex++ 供应商")}</h2>
-            <p>{t("检测到来自网页的供应商配置导入请求，确认后会写入本机 Codex++ 管理工具。")}</p>
-          </div>
-          <button className="toast-close" onClick={onDismiss} type="button">×</button>
-        </div>
-        <div className="metric-list">
-          <Metric label={t("名称")} value={request.name || t("未命名供应商")} />
-          <Metric label="Base URL" value={request.baseUrl || t("未填写")} />
-          <Metric label={t("协议")} value={providerImportWireApiLabel(request.wireApi)} />
-          <Metric label={t("模式")} value={providerImportRelayModeLabel(request.relayMode)} />
-          <Metric label="API Key" value={maskSecret(request.apiKey)} />
-        </div>
-        <Toolbar>
-          <Button onClick={onConfirm}>
-            <Download className="h-4 w-4" />
-            {t("确认导入")}
-          </Button>
-          <Button onClick={onDismiss} variant="secondary">{t("取消")}</Button>
-        </Toolbar>
-      </div>
-    </div>
-  );
-}
-
-function TaskProgressBox({ progress, title, completedTitle = t("上次修复结果") }: { progress: TaskProgress; title: string; completedTitle?: string }) {
-  if (!progress.active && progress.percent <= 0) return null;
-  return (
-    <div className="provider-sync-progress task-progress" data-active={progress.active}>
-      <div className="provider-sync-progress-head">
-        <strong>{progress.active ? title : completedTitle}</strong>
-        <span>{progress.percent}%</span>
-      </div>
-      <div
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={progress.percent}
-        className="provider-sync-progress-bar"
-        role="progressbar"
-      >
-        <div className="provider-sync-progress-fill" style={{ width: `${progress.percent}%` }} />
-      </div>
-      <small>{progress.message}</small>
-    </div>
-  );
-}
-
-function Panel({ children, fill = false, className = "" }: { children: React.ReactNode; fill?: boolean; className?: string }) {
-  return (
-    <Card className={`panel ${fill ? "fill" : ""} ${className}`}>
-      {children}
-    </Card>
-  );
-}
-
-function CardHead({ title, detail }: { title: string; detail: string }) {
-  return (
-    <CardHeader className="panel-head">
-      <CardTitle>{title}</CardTitle>
-      <CardDescription>{detail}</CardDescription>
-    </CardHeader>
-  );
-}
-
-function Toolbar({ children }: { children: React.ReactNode }) {
-  return <div className="toolbar">{children}</div>;
-}
-
-function Field({ label, children, className = "" }: { label: string; children: React.ReactNode; className?: string }) {
-  return (
-    <Label className={`field ${className}`}>
-      <span>{label}</span>
-      {children}
-    </Label>
-  );
-}
-
-function StatusRow({ title, status = "unknown", path }: { title: string; status?: string; path?: string | null }) {
-  return (
-    <div className="status-row">
-      <span>{title}</span>
-      <Badge status={status} />
-      <code>{path || t("未记录路径")}</code>
-    </div>
-  );
-}
-
-function Badge({ status }: { status: string }) {
-  return <UiBadge className={statusClass(status)} variant="secondary">{statusLabel(status)}</UiBadge>;
-}
-
-function LatestLaunch({ status }: { status: LaunchStatus | null }) {
-  if (!status) return <div className="empty">{t("暂无启动状态。")}</div>;
-  return (
-    <div className="metric-list">
-      <Metric label={t("状态")} value={status.status} />
-      <Metric label={t("消息")} value={status.message} />
-      <Metric label="Debug" value={String(status.debug_port ?? "-")} />
-      <Metric label="Helper" value={String(status.helper_port ?? "-")} />
-      <Metric label={t("时间")} value={formatTime(status.started_at_ms)} />
-    </div>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
-  );
-}
-
-function ScriptRow({ script, actions }: { script: NonNullable<UserScriptInventory["scripts"]>[number]; actions: Actions }) {
-  const source = script.market_id ? tf("市场 · {0}", [script.version || t("未知版本")]) : script.source === "builtin" ? t("内置") : t("用户");
-  const canDelete = script.source === "user";
-  return (
-    <div className="table-row">
-      <span>{script.name}</span>
-      <span>{source}</span>
-      <span>{script.enabled ? t("启用") : t("关闭")}</span>
-      <span>{script.status}</span>
-      <div className="script-row-actions">
-        <Button onClick={() => void actions.setUserScriptEnabled(script.key, !script.enabled)} size="sm" variant="secondary">
-          {script.enabled ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
-          {script.enabled ? t("禁用") : t("启用")}
-        </Button>
-        {canDelete ? (
-          <Button onClick={() => void actions.deleteUserScript(script.key)} size="sm" variant="outline">
-            <Trash2 className="h-4 w-4" />
-            {t("删除")}
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function routeTitle(route: Route) {
-  return routes.find((item) => item.id === route)?.label ?? t("概览");
-}
-
-function routeSubtitle(route: Route) {
-  const subtitles: Record<Route, string> = {
-    overview: t("检查问题、启动与快速修复"),
-    relay: t("管理 API 供应商、协议、Key 与配置文件"),
-    sessions: t("查看、删除和修复 Codex 本地会话"),
-    context: t("独立管理 MCP、Skills、Plugins"),
-    enhance: t("会话删除、导出、项目移动和脚本能力"),
-    zedRemote: t("管理 Codex SSH 项目并加入 Zed workspace"),
-    userScripts: t("内置和用户自定义脚本清单"),
-    maintenance: t("入口安装、修复、Watcher 与手动启动"),
-    about: t("版本信息、项目链接、GitHub Release 更新、日志与诊断"),
-    settings: t("主题和启动参数"),
-  };
-  return subtitles[route];
-}
-
-const contextKindOptions: Array<{ kind: ContextKind; label: string; tableName: string }> = [
-  { kind: "mcp", label: "MCP", tableName: "mcp_servers" },
-  { kind: "skill", label: "Skills", tableName: "skills" },
-  { kind: "plugin", label: t("插件"), tableName: "plugins" },
-];
-
-function contextKindLabel(kind: ContextKind) {
-  return contextKindOptions.find((option) => option.kind === kind)?.label ?? t("扩展项");
-}
-
-function contextEntriesFromSettings(settings: BackendSettings): CodexContextEntries {
-  const commonConfig = normalizeDuplicateTomlTables(settings.relayContextConfigContents || "");
-  return {
-    mcpServers: parseContextEntries(commonConfig, "mcp", "mcp_servers"),
-    skills: parseContextEntries(commonConfig, "skill", "skills"),
-    plugins: parseContextEntries(commonConfig, "plugin", "plugins"),
-  };
-}
-
-function contextEntriesWithLiveEntries(settings: BackendSettings, liveEntries: CodexContextEntries | null): CodexContextEntries {
-  const commonEntries = contextEntriesFromSettings(settings);
-  if (!liveEntries) return commonEntries;
-  const liveByKind: Record<ContextKind, Map<string, CodexContextEntry>> = {
-    mcp: new Map(liveEntries.mcpServers.map((entry) => [entry.id, entry])),
-    skill: new Map(liveEntries.skills.map((entry) => [entry.id, entry])),
-    plugin: new Map(liveEntries.plugins.map((entry) => [entry.id, entry])),
-  };
-  return {
-    mcpServers: mergeLiveContextEntries(commonEntries.mcpServers, liveByKind.mcp),
-    skills: mergeLiveContextEntries(commonEntries.skills, liveByKind.skill),
-    plugins: mergeLiveContextEntries(commonEntries.plugins, liveByKind.plugin),
-  };
-}
-
-function mergeLiveContextEntries(entries: CodexContextEntry[], liveEntries: Map<string, CodexContextEntry>): CodexContextEntry[] {
-  const uniqueEntries = dedupeContextEntryList(entries);
-  const merged = uniqueEntries.map((entry) => {
-    const live = liveEntries.get(entry.id);
-    return withLiveEntryState(entry, live);
-  });
-  const knownIds = new Set(uniqueEntries.map((entry) => entry.id));
-  for (const liveEntry of liveEntries.values()) {
-    if (!knownIds.has(liveEntry.id)) merged.push(liveEntry);
-  }
-  return merged;
-}
-
-function withLiveEntryState(entry: CodexContextEntry, live?: CodexContextEntry): CodexContextEntry {
-  return live ? { ...entry, enabled: live.enabled } : { ...entry, enabled: false };
-}
-
-function contextEntriesForProfile(settings: BackendSettings, profile: RelayProfile): CodexContextEntries {
-  return filterContextEntriesBySelection(contextEntriesFromSettings(settings), profile.contextSelection);
-}
-
-function contextEntriesFromConfig(configContents: string): CodexContextEntries {
-  return {
-    mcpServers: parseContextEntries(configContents, "mcp", "mcp_servers"),
-    skills: parseContextEntries(configContents, "skill", "skills"),
-    plugins: parseContextEntries(configContents, "plugin", "plugins"),
-  };
-}
-
-function mergeContextEntries(primary: CodexContextEntries, secondary: CodexContextEntries): CodexContextEntries {
-  return {
-    mcpServers: mergeContextEntryList(primary.mcpServers, secondary.mcpServers),
-    skills: mergeContextEntryList(primary.skills, secondary.skills),
-    plugins: mergeContextEntryList(primary.plugins, secondary.plugins),
-  };
-}
-
-function mergeContextEntryList(primary: CodexContextEntry[], secondary: CodexContextEntry[]): CodexContextEntry[] {
-  return dedupeContextEntryList([...primary, ...secondary]);
-}
-
-function dedupeContextEntryList(entries: CodexContextEntry[]): CodexContextEntry[] {
-  const byId = new Map<string, CodexContextEntry>();
-  for (const entry of entries) {
-    byId.set(entry.id, entry);
-  }
-  return Array.from(byId.values());
-}
-
-function parseContextEntries(commonConfig: string, kind: ContextKind, tableName: string): CodexContextEntry[] {
-  const anyHeaderPattern = /^\s*\[[^\]]+\]\s*$/;
-  const entries = new Map<string, CodexContextEntry>();
-  let currentId: string | null = null;
-  let body: string[] = [];
-
-  const flush = () => {
-    if (!currentId) return;
-    const tomlBody = ensureTrailingNewline(body.join("\n").trimEnd());
-    entries.set(currentId, {
-      id: currentId,
-      kind,
-      title: currentId,
-      summary: contextEntrySummary(tomlBody),
-      tomlBody,
-      enabled: contextEntryEnabled(tomlBody),
-    });
-  };
-
-  for (const line of commonConfig.split(/\r?\n/)) {
-    const path = tomlTablePathFromLine(line);
-    if (path?.[0] === tableName && path.length >= 2) {
-      const id = path[1];
-      if (currentId === id && path.length > 2) {
-        body.push(`[${path.slice(2).map(tomlKey).join(".")}]`);
-        continue;
-      }
-      flush();
-      currentId = id;
-      body = [];
-      continue;
-    }
-    if (currentId && anyHeaderPattern.test(line)) {
-      flush();
-      currentId = null;
-      body = [];
-      continue;
-    }
-    if (currentId) body.push(line);
-  }
-  flush();
-
-  return Array.from(entries.values());
-}
-
-function tomlTablePathFromLine(line: string): string[] | null {
-  const match = /^\s*\[([^\]]+)\]\s*$/.exec(line);
-  if (!match) return null;
-  return parseTomlDottedPath(match[1].trim());
-}
-
-function parseTomlDottedPath(path: string): string[] | null {
-  const parts: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | null = null;
-  let escaping = false;
-
-  for (const char of path) {
-    if (quote) {
-      if (quote === '"' && escaping) {
-        current += char;
-        escaping = false;
-      } else if (quote === '"' && char === "\\") {
-        escaping = true;
-      } else if (char === quote) {
-        quote = null;
-      } else {
-        current += char;
-      }
-      continue;
-    }
-
-    if (char === '"' || char === "'") {
-      quote = char;
-      continue;
-    }
-    if (char === ".") {
-      if (!current.trim()) return null;
-      parts.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += char;
-  }
-
-  if (quote || escaping || !current.trim()) return null;
-  parts.push(current.trim());
-  return parts;
-}
-
-function contextEntrySummary(tomlBody: string) {
-  return tomlBody
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line && !line.startsWith("#") && !/^enabled\s*=/.test(line))
-    ?.slice(0, 96) ?? "";
-}
-
-function contextEntryEnabled(tomlBody: string) {
-  return !tomlBody.split(/\r?\n/).some((line) => /^\s*enabled\s*=\s*false\s*(#.*)?$/i.test(line));
-}
-
-function setContextEntryEnabled(tomlBody: string, enabled: boolean) {
-  const lines = tomlBody.trimEnd().split(/\r?\n/);
-  const nextValue = `enabled = ${enabled ? "true" : "false"}`;
-  let replaced = false;
-  const next = lines.map((line) => {
-    if (/^\s*enabled\s*=/.test(line)) {
-      replaced = true;
-      return nextValue;
-    }
-    return line;
-  });
-  if (!replaced) next.unshift(nextValue);
-  return ensureTrailingNewline(next.join("\n").trimEnd());
-}
-
-function ensureTrailingNewline(value: string) {
-  return value.trim() ? `${value}\n` : "";
-}
-
-function unquoteTomlKey(key: string) {
-  if (key.length >= 2 && ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'")))) {
-    return key.slice(1, -1);
-  }
-  return key;
-}
-
-function contextEntriesByKind(entries: CodexContextEntries, kind: ContextKind): CodexContextEntry[] {
-  if (kind === "mcp") return dedupeContextEntryList(entries.mcpServers);
-  if (kind === "skill") return dedupeContextEntryList(entries.skills);
-  return dedupeContextEntryList(entries.plugins);
-}
-
-function filterContextEntriesBySelection(entries: CodexContextEntries, selection: RelayContextSelection): CodexContextEntries {
-  const selected = {
-    mcp: new Set(selection.mcpServers.map((id) => id.trim()).filter(Boolean)),
-    skill: new Set(selection.skills.map((id) => id.trim()).filter(Boolean)),
-    plugin: new Set(selection.plugins.map((id) => id.trim()).filter(Boolean)),
-  };
-  return {
-    mcpServers: entries.mcpServers.filter((entry) => selected.mcp.has(entry.id)),
-    skills: entries.skills.filter((entry) => selected.skill.has(entry.id)),
-    plugins: entries.plugins.filter((entry) => selected.plugin.has(entry.id)),
-  };
-}
-
-function configHasCodexGoalsFeature(configContents: string): boolean {
-  let inFeatures = false;
-  for (const line of configContents.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (/^\[features\]$/.test(trimmed)) {
-      inFeatures = true;
-      continue;
-    }
-    if (inFeatures && /^\[[^\]]+\]$/.test(trimmed)) {
-      inFeatures = false;
-    }
-    if (inFeatures && /^goals\s*=\s*true\b/.test(trimmed)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function setCodexGoalsFeatureInConfig(configContents: string, enabled: boolean): string {
-  const lines = configContents.split(/\r?\n/);
-  const next: string[] = [];
-  let inFeatures = false;
-  let sawFeatures = false;
-  let featuresHasGoals = false;
-
-  const maybeInsertGoals = () => {
-    if (enabled && sawFeatures && !featuresHasGoals) {
-      next.push("goals = true");
-      featuresHasGoals = true;
-    }
-  };
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (/^\[features\]$/.test(trimmed)) {
-      if (inFeatures) maybeInsertGoals();
-      inFeatures = true;
-      sawFeatures = true;
-      featuresHasGoals = false;
-      next.push(line);
-      continue;
-    }
-    if (inFeatures && /^\[[^\]]+\]$/.test(trimmed)) {
-      maybeInsertGoals();
-      inFeatures = false;
-    }
-    if (inFeatures && /^goals\s*=/.test(trimmed)) {
-      if (enabled && !featuresHasGoals) {
-        next.push("goals = true");
-        featuresHasGoals = true;
-      }
-      continue;
-    }
-    next.push(line);
-  }
-
-  if (inFeatures) maybeInsertGoals();
-  if (enabled && !sawFeatures) {
-    const trimmed = ensureTrailingNewline(next.join("\n").trimEnd());
-    return joinTomlSections([trimmed, "[features]\ngoals = true"]);
-  }
-
-  return ensureTrailingNewline(next.join("\n").trimEnd());
-}
-
-function effectiveRelayConfigPreview(profile: RelayProfile, settings: BackendSettings, contextProfile = profile): string {
-  const entries = contextEntriesForProfile(settings, contextProfile);
-  const isolatedConfig = stripContextEntriesFromConfig(profile.configContents, entries);
-  const configWithLimits = applyContextLimitPreview(isolatedConfig, profile);
-  return joinTomlSectionsRootFirst([configWithLimits, settings.relayCommonConfigContents || "", selectedContextConfigToml(entries)]);
-}
-
-function selectedContextConfigToml(entries: CodexContextEntries): string {
-  const sections: string[] = [];
-  for (const option of contextKindOptions) {
-    for (const entry of dedupeContextEntryList(contextEntriesByKind(entries, option.kind))) {
-      if (!entry.enabled) continue;
-      sections.push(contextEntryToTomlSection(option.tableName, entry));
-    }
-  }
-  return ensureTrailingNewline(sections.join("\n\n"));
-}
-
-function allContextConfigToml(entries: CodexContextEntries): string {
-  const sections: string[] = [];
-  for (const option of contextKindOptions) {
-    for (const entry of dedupeContextEntryList(contextEntriesByKind(entries, option.kind))) {
-      sections.push(contextEntryToTomlSection(option.tableName, entry));
-    }
-  }
-  return ensureTrailingNewline(sections.join("\n\n"));
-}
-
-function contextEntryToTomlSection(tableName: string, entry: CodexContextEntry): string {
-  const parentHeader = `[${tableName}.${tomlKey(entry.id)}]`;
-  const body = entry.tomlBody
-    .trimEnd()
-    .split(/\r?\n/)
-    .map((line) => relativeContextSubtableToAbsolute(line, tableName, entry.id))
-    .join("\n");
-  return `${parentHeader}\n${body}`;
-}
-
-function relativeContextSubtableToAbsolute(line: string, tableName: string, id: string): string {
-  const match = /^\s*\[([^\]]+)\]\s*$/.exec(line);
-  if (!match) return line;
-  const subtable = match[1].trim();
-  if (!subtable || subtable.includes(".")) return line;
-  return `[${tableName}.${tomlKey(id)}.${tomlKey(subtable)}]`;
-}
-
-function syncLiveConfigContextState(liveConfigContents: string, settings: BackendSettings): string {
-  const entries = contextEntriesFromSettings(settings);
-  const withoutManaged = stripContextEntriesFromConfig(liveConfigContents, entries);
-  return joinTomlSectionsRootFirst([withoutManaged, selectedContextConfigToml(entries)]);
-}
-
-function relayCombinedCommonConfig(settings: BackendSettings): string {
-  return joinTomlSectionsRootFirst([settings.relayCommonConfigContents || "", settings.relayContextConfigContents || ""]);
-}
-
-function splitContextConfigText(configContents: string): { common: string; context: string } {
-  const entries = contextEntriesFromConfig(configContents);
-  return {
-    common: stripContextEntriesFromConfig(configContents, entries),
-    context: allContextConfigToml(entries),
-  };
-}
-
-function stripContextEntriesFromConfig(configContents: string, entries: CodexContextEntries): string {
-  const knownIds: Record<ContextKind, Set<string>> = {
-    mcp: new Set(entries.mcpServers.map((entry) => entry.id)),
-    skill: new Set(entries.skills.map((entry) => entry.id)),
-    plugin: new Set(entries.plugins.map((entry) => entry.id)),
-  };
-  const lines = configContents.split(/\r?\n/);
-  const kept: string[] = [];
-  let skipping = false;
-
-  for (const line of lines) {
-    const contextHeader = contextHeaderFromLine(line);
-    if (contextHeader) {
-      skipping = knownIds[contextHeader.kind].has(contextHeader.id);
-    } else if (/^\s*\[[^\]]+\]\s*$/.test(line)) {
-      skipping = false;
-    }
-    if (!skipping) kept.push(line);
-  }
-
-  return ensureTrailingNewline(kept.join("\n").trimEnd());
-}
-
-function stripCommonConfigTextFallback(configContents: string, commonConfig: string): string {
-  const anchors = commonConfigAnchors(commonConfig);
-  if (!anchors.rootKeys.size && !anchors.tableHeaders.size) return ensureTrailingNewline(configContents.trimEnd());
-
-  const kept: string[] = [];
-  let skippingTable = false;
-
-  for (const line of configContents.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (/^\[[^\]]+\]$/.test(trimmed)) {
-      skippingTable = anchors.tableHeaders.has(trimmed);
-      if (skippingTable) continue;
-    }
-    if (skippingTable) continue;
-    const key = tomlRootKeyFromLine(trimmed);
-    if (key && anchors.rootKeys.has(key)) continue;
-    kept.push(line);
-  }
-
-  return ensureTrailingNewline(kept.join("\n").trimEnd());
-}
-
-function commonConfigAnchors(commonConfig: string): { rootKeys: Set<string>; tableHeaders: Set<string> } {
-  const rootKeys = new Set<string>();
-  const tableHeaders = new Set<string>();
-  let inRoot = true;
-
-  for (const line of commonConfig.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (/^\[[^\]]+\]$/.test(trimmed)) {
-      inRoot = false;
-      tableHeaders.add(trimmed);
-      continue;
-    }
-    if (inRoot) {
-      const key = tomlRootKeyFromLine(trimmed);
-      if (key) rootKeys.add(key);
-    }
-  }
-
-  return { rootKeys, tableHeaders };
-}
-
-function tomlRootKeyFromLine(line: string): string | null {
-  if (!line || line.startsWith("#")) return null;
-  const index = line.indexOf("=");
-  if (index < 0) return null;
-  const key = line.slice(0, index).trim();
-  return key || null;
-}
-
-function contextHeaderFromLine(line: string): { kind: ContextKind; id: string } | null {
-  const path = tomlTablePathFromLine(line);
-  if (!path || path.length !== 2) return null;
-  const option = contextKindOptions.find((item) => item.tableName === path[0]);
-  return option ? { kind: option.kind, id: path[1] } : null;
-}
-
-function applyContextLimitPreview(configContents: string, profile: RelayProfile): string {
-  const replacements: Array<[string, string]> = [
-    ["model_context_window", profile.contextWindow],
-    ["model_auto_compact_token_limit", profile.autoCompactLimit],
-  ];
-  let lines = configContents.split(/\r?\n/);
-
-  for (const [key, value] of replacements) {
-    const trimmed = value.trim();
-    if (!trimmed) continue;
-    let replaced = false;
-    lines = lines.map((line) => {
-      if (!replaced && new RegExp(`^\\s*${key}\\s*=`).test(line)) {
-        replaced = true;
-        return `${key} = ${trimmed}`;
-      }
-      return line;
-    });
-    if (!replaced) {
-      const firstTable = lines.findIndex((line) => /^\s*\[[^\]]+\]\s*$/.test(line));
-      const insertAt = firstTable >= 0 ? firstTable : lines.length;
-      lines.splice(insertAt, 0, `${key} = ${trimmed}`);
-    }
-  }
-
-  return ensureTrailingNewline(lines.join("\n").trimEnd());
-}
-
-function removeRootTomlKey(contents: string, key: string): string {
-  const lines: string[] = [];
-  let inRoot = true;
-  for (const line of contents.split(/\r?\n/)) {
-    if (/^\s*\[[^\]]+\]\s*$/.test(line)) inRoot = false;
-    if (inRoot && new RegExp(`^\\s*${key}\\s*=`).test(line)) continue;
-    lines.push(line);
-  }
-  return ensureTrailingNewline(lines.join("\n").trimEnd());
-}
-
-function joinTomlSections(sections: string[]): string {
-  return ensureTrailingNewline(
-    sections
-      .map((section) => section.trim())
-      .filter(Boolean)
-      .join("\n\n"),
-  );
-}
-
-function joinTomlSectionsRootFirst(sections: string[]): string {
-  const rootParts: string[] = [];
-  const tableParts: string[] = [];
-
-  for (const section of sections) {
-    const { root, tables } = splitTomlRootAndTables(section);
-    if (root.trim()) rootParts.push(root.trim());
-    if (tables.trim()) tableParts.push(tables.trim());
-  }
-
-  return normalizeDuplicateTomlTables(joinTomlSections([...dedupeTomlRootLines(rootParts), ...tableParts]));
-}
-
-function normalizeDuplicateTomlTables(contents: string): string {
-  const seenHeaders = new Set<string>();
-  const kept: string[] = [];
-  let skipping = false;
-
-  for (const line of contents.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (/^\[[^\]]+\]$/.test(trimmed)) {
-      skipping = seenHeaders.has(trimmed);
-      seenHeaders.add(trimmed);
-      if (skipping) continue;
-    }
-    if (!skipping) kept.push(line);
-  }
-
-  return ensureTrailingNewline(kept.join("\n").trimEnd());
-}
-
-function dedupeTomlRootLines(rootParts: string[]): string[] {
-  const rootLines = rootParts
-    .join("\n")
-    .split(/\r?\n/)
-    .map((line) => line.trimEnd());
-  const rootSeen = new Set<string>();
-  const kept: string[] = [];
-
-  for (let index = rootLines.length - 1; index >= 0; index -= 1) {
-    const line = rootLines[index];
-    const key = tomlRootKeyFromLine(line.trim());
-    if (key) {
-      if (rootSeen.has(key)) continue;
-      rootSeen.add(key);
-    }
-    kept.push(line);
-  }
-
-  const normalized = kept.reverse().join("\n").trim();
-  return normalized ? [normalized] : [];
-}
-
-function splitTomlRootAndTables(section: string): { root: string; tables: string } {
-  const lines = section.trim().split(/\r?\n/);
-  const firstTable = lines.findIndex((line) => /^\s*\[[^\]]+\]\s*$/.test(line));
-  if (firstTable < 0) return { root: lines.join("\n"), tables: "" };
-  return {
-    root: lines.slice(0, firstTable).join("\n"),
-    tables: lines.slice(firstTable).join("\n"),
-  };
-}
-
-function tomlKey(key: string): string {
-  return /^[A-Za-z0-9_-]+$/.test(key) ? key : `"${tomlString(key)}"`;
-}
-
-function contextSelectionIds(selection: RelayContextSelection, kind: ContextKind): string[] {
-  if (kind === "mcp") return selection.mcpServers;
-  if (kind === "skill") return selection.skills;
-  return selection.plugins;
-}
-
-function setContextSelectionId(selection: RelayContextSelection, kind: ContextKind, id: string, checked: boolean): RelayContextSelection {
-  const next = {
-    mcpServers: [...selection.mcpServers],
-    skills: [...selection.skills],
-    plugins: [...selection.plugins],
-  };
-  const list = contextSelectionIds(next, kind);
-  const normalizedId = id.trim();
-  const exists = list.includes(normalizedId);
-  if (checked && normalizedId && !exists) list.push(normalizedId);
-  if (!checked && exists) list.splice(list.indexOf(normalizedId), 1);
-  return next;
-}
-
-function removeContextSelectionFromSettings(settings: BackendSettings, kind: ContextKind, id: string): BackendSettings {
-  return {
-    ...settings,
-    relayProfiles: settings.relayProfiles.map((profile) => ({
-      ...profile,
-      contextSelection: setContextSelectionId(profile.contextSelection, kind, id, false),
-    })),
-  };
-}
-
-function contextSelectionForAllEntries(settings: BackendSettings): RelayContextSelection {
-  const entries = contextEntriesFromSettings(settings);
-  return {
-    mcpServers: entries.mcpServers.map((entry) => entry.id),
-    skills: entries.skills.map((entry) => entry.id),
-    plugins: entries.plugins.map((entry) => entry.id),
-  };
-}
-
-function relayProfileEditorStatus(profile: RelayProfile, form: BackendSettings, isNew: boolean) {
-  if (isNew) return t("新建供应商需要先保存到列表");
-  if (!form.relayProfilesEnabled) return t("供应商配置总开关已关闭；当前只保存配置，不写入 Codex live 文件");
-  return profile.id === form.activeRelayId ? t("当前正在使用") : t("编辑后保存列表，再切换模式时会使用新配置");
-}
-
-function providerInitial(name: string) {
-  const trimmed = (name || t("供应商")).trim();
-  return Array.from(trimmed)[0]?.toUpperCase() || t("供");
-}
-
-function statusLabel(status: string) {
-  const labels: Record<string, string> = {
-    found: t("已找到"),
-    missing: t("缺失"),
-    installed: t("已安装"),
-    ok: t("正常"),
-    running: t("运行中"),
-    failed: t("失败"),
-    archived: t("已归档"),
-    accepted: t("已受理"),
-    not_checked: t("未检查"),
-    not_implemented: t("未实现"),
-    disabled: t("已禁用"),
-    unknown: t("未知"),
-  };
-  return labels[status] ?? status;
-}
-
-function statusClass(status: string) {
-  if (["found", "installed", "ok", "running"].includes(status)) return "good";
-  if (["failed", "missing"].includes(status)) return "bad";
-  return "warn";
-}
-
-function isSuccessStatus(status?: Status) {
-  return status === "ok" || status === "accepted";
-}
-
-function truncateSessionDeletePreview(value: string) {
-  const normalized = value.trim();
-  return normalized.length > 20 ? `${normalized.slice(0, 20)}...` : normalized;
-}
-
-function healthItems(overview: OverviewResult | null) {
-  return [
-    {
-      title: t("Codex 应用"),
-      status: overview?.codex_app.status ?? "not_checked",
-      ok: overview?.codex_app.status === "found",
-      detail: overview?.codex_app.path || t("尚未检查 Codex 应用路径。"),
-    },
-    {
-      title: t("静默启动入口"),
-      status: overview?.silent_shortcut.status ?? "not_checked",
-      ok: overview?.silent_shortcut.status === "installed",
-      detail: overview?.silent_shortcut.path || t("缺少 Codex++ 静默启动快捷方式时可在安装维护页修复。"),
-    },
-    {
-      title: t("管理工具入口"),
-      status: overview?.management_shortcut.status ?? "not_checked",
-      ok: overview?.management_shortcut.status === "installed",
-      detail: overview?.management_shortcut.path || t("缺少管理工具快捷方式时可在安装维护页修复。"),
-    },
-  ];
-}
-
-function normalizeSettings(settings: BackendSettings): BackendSettings {
-  const backendAggregates = new Map(
-    (settings.aggregateRelayProfiles ?? []).map((aggregate) => [aggregate.id, aggregate] as const),
-  );
-  const splitCommon = splitContextConfigText(settings.relayCommonConfigContents || "");
-  const relayCommonConfigContents = splitCommon.common;
-  const relayContextConfigContents = joinTomlSectionsRootFirst([
-    settings.relayContextConfigContents || "",
-    splitCommon.context,
-  ]);
-  const defaultContextSelection = contextSelectionForAllEntries({
-    ...settings,
-    relayCommonConfigContents,
-    relayContextConfigContents,
-  });
-  const profiles =
-    settings.relayProfiles?.length
-      ? settings.relayProfiles.map((profile) =>
-          normalizeRelayProfile(hydrateAggregateRelayProfile(profile, backendAggregates.get(profile.id)), defaultContextSelection),
-        )
-      : [
-          {
-            id: settings.activeRelayId || "default",
-            name: t("默认中转"),
-            model: "",
-            baseUrl: settings.relayBaseUrl || defaultSettings.relayBaseUrl,
-            upstreamBaseUrl: settings.relayBaseUrl || defaultSettings.relayBaseUrl,
-            apiKey: settings.relayApiKey || "",
-            protocol: "responses" as RelayProtocol,
-            relayMode: "official" as RelayMode,
-            officialMixApiKey: false,
-            testModel: "",
-            configContents: "",
-            authContents: "",
-            useCommonConfig: true,
-            contextSelection: defaultContextSelection,
-            contextSelectionInitialized: true,
-            contextWindow: "",
-            autoCompactLimit: "",
-            modelList: "",
-            modelWindows: "",
-            userAgent: "",
-          },
-        ];
-  const activeRelayId = profiles.some((profile) => profile.id === settings.activeRelayId)
-    ? settings.activeRelayId
-    : profiles[0]?.id || "default";
-  return syncLegacyRelayFields({
-    ...defaultSettings,
-    ...settings,
-    relayProfilesEnabled: settings.relayProfilesEnabled !== false,
-    computerUseGuardEnabled: settings.computerUseGuardEnabled === true,
-    codexAppImageOverlayOpacity: clampNumber(settings.codexAppImageOverlayOpacity || 35, 1, 100),
-    codexAppImageOverlayFitMode: normalizeImageOverlayFitMode(settings.codexAppImageOverlayFitMode),
-    codexAppStepwiseMaxItems: clampNumber(settings.codexAppStepwiseMaxItems ?? 6, 0, 6),
-    codexAppStepwiseMaxInputChars: clampNumber(settings.codexAppStepwiseMaxInputChars || 6000, 1000, 24000),
-    codexAppStepwiseMaxOutputTokens: clampNumber(settings.codexAppStepwiseMaxOutputTokens || 500, 100, 4000),
-    codexAppStepwiseTimeoutMs: clampNumber(settings.codexAppStepwiseTimeoutMs || 8000, 1000, 60000),
-    relayCommonConfigContents,
-    relayContextConfigContents,
-    relayProfiles: profiles,
-    activeRelayId,
-  });
-}
-
-function clampNumber(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
-  return Math.min(max, Math.max(min, Math.round(value)));
-}
-
-function normalizeImageOverlayFitMode(value: string | undefined): ImageOverlayFitMode {
-  return value === "fill" || value === "fit" || value === "stretch" || value === "tile" || value === "center"
-    ? value
-    : "fit";
-}
-
-function codexExtraArgsToInput(args: string[] | undefined) {
-  return (args ?? []).join("\n");
-}
-
-function inputToCodexExtraArgs(value: string) {
-  return value === "" ? [] : value.split(/\r?\n/);
-}
-
-function normalizeRelayProfile(profile: RelayProfile, defaultContextSelection = emptyContextSelection()): RelayProfile {
-  const legacyMixedApi = profile.relayMode === "mixedApi";
-  if (profile.relayMode === "aggregate" || profile.aggregate) {
-    return normalizeAggregateRelayProfile(
-      {
-        ...profile,
-        model: profile.model || "",
-        baseUrl: "",
-        upstreamBaseUrl: "",
-        apiKey: "",
-        protocol: "responses",
-        relayMode: "aggregate",
-        officialMixApiKey: false,
-        testModel: profile.testModel || "",
-        configContents: "",
-        authContents: "",
-        useCommonConfig: profile.useCommonConfig !== false,
-        contextSelection: profile.contextSelectionInitialized
-          ? normalizeContextSelection(profile.contextSelection)
-          : normalizeContextSelection(undefined, defaultContextSelection),
-        contextSelectionInitialized: true,
-        contextWindow: "",
-        autoCompactLimit: "",
-        modelList: "",
-        modelWindows: "",
-      },
-      null,
-    );
-  }
-  const relayMode = normalizeRelayMode(profile.relayMode);
-  const officialMixApiKey = profile.officialMixApiKey === true || legacyMixedApi;
-  let normalized: RelayProfile = {
-    ...profile,
-    model: profile.model || "",
-    baseUrl: profile.baseUrl || defaultSettings.relayBaseUrl,
-    upstreamBaseUrl: profile.upstreamBaseUrl || profile.baseUrl || "",
-    apiKey: profile.apiKey || "",
-    protocol: profile.protocol === "chatCompletions" ? "chatCompletions" : "responses",
-    relayMode,
-    officialMixApiKey,
-    testModel: profile.testModel || "",
-    configContents: relayMode === "official" && !officialMixApiKey ? "" : profile.configContents || "",
-    authContents: relayMode === "official" && !officialMixApiKey ? buildOfficialRelayAuthJson(profile.authContents || "") : profile.authContents || "",
-    useCommonConfig: profile.useCommonConfig !== false,
-    contextSelection: profile.contextSelectionInitialized
-      ? normalizeContextSelection(profile.contextSelection)
-      : normalizeContextSelection(undefined, defaultContextSelection),
-    contextSelectionInitialized: true,
-    contextWindow: profile.contextWindow || "",
-    autoCompactLimit: profile.autoCompactLimit || "",
-    modelList: profile.modelList || "",
-    modelWindows: profile.modelWindows || "",
-    userAgent: profile.userAgent || "",
-    aggregate: null,
-  };
-  return relayProfileUsesLiveFiles(normalized) ? deriveRelayProfileFromFiles(normalized) : normalized;
-}
-
-function hydrateAggregateRelayProfile(profile: RelayProfile, aggregate: AggregateRelayProfile | undefined): RelayProfile {
-  if (!aggregate) return profile;
-  return {
-    ...profile,
-    name: profile.name || aggregate.name,
-    relayMode: "aggregate",
-    aggregate: {
-      strategy: aggregate.strategy,
-      members: aggregate.members.map((member) => ({
-        profileId: member.relayId,
-        weight: clampAggregateWeight(member.weight),
-      })),
-    },
-  };
-}
-
-function activeRelayProfile(settings: BackendSettings): RelayProfile {
-  return (
-    settings.relayProfiles.find((profile) => profile.id === settings.activeRelayId) ||
-    settings.relayProfiles[0] ||
-    defaultSettings.relayProfiles[0]
-  );
-}
-
-function relayProtocolLabel(protocol: RelayProtocol): string {
-  return protocol === "chatCompletions" ? t("Chat Completions 转 Responses") : "Responses API";
-}
-
-function ccsProviderSummary(result: CcsProvidersResult | null): string {
-  if (!result) return t("读取 ~/.cc-switch/cc-switch.db");
-  if (!isSuccessStatus(result.status)) return result.message || t("读取 cc-switch 供应商失败。");
-  const count = result.providers.length;
-  return count ? tf("发现 {0} 个 Codex 供应商", [count]) : t("未发现可导入供应商");
-}
-
-function normalizeRelayMode(mode: RelayMode | undefined): RelayMode {
-  if (mode === "aggregate") return mode;
-  if (mode === "pureApi") return mode;
-  return "official";
-}
-
-function normalizeContextSelection(
-  selection?: Partial<RelayContextSelection>,
-  fallback: RelayContextSelection = emptyContextSelection(),
-): RelayContextSelection {
-  if (!selection) {
-    return {
-      mcpServers: [...fallback.mcpServers],
-      skills: [...fallback.skills],
-      plugins: [...fallback.plugins],
-    };
-  }
-  return {
-    mcpServers: Array.isArray(selection?.mcpServers) ? selection.mcpServers.map(String) : [],
-    skills: Array.isArray(selection?.skills) ? selection.skills.map(String) : [],
-    plugins: Array.isArray(selection?.plugins) ? selection.plugins.map(String) : [],
-  };
-}
-
-function relayModeLabel(mode: RelayMode): string {
-  if (mode === "aggregate") return t("聚合供应商");
-  if (mode === "pureApi") return t("纯 API");
-  return t("官方登录");
-}
-
-function providerImportWireApiLabel(value: string): string {
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "chat" || normalized === "chat_completions" || normalized === "chat-completions") {
-    return "Chat Completions";
-  }
-  return "Responses";
-}
-
-function providerImportRelayModeLabel(value: string): string {
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "official") return t("官方登录");
-  if (normalized === "mixedapi" || normalized === "mixed-api" || normalized === "mixed_api") return t("混入 API");
-  if (normalized === "aggregate") return t("聚合供应商");
-  return t("纯 API");
-}
-
-function maskSecret(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return t("未填写");
-  if (trimmed.length <= 10) return `${trimmed.slice(0, 2)}…${trimmed.slice(-2)}`;
-  return `${trimmed.slice(0, 6)}…${trimmed.slice(-4)}`;
-}
-
-function relayProfileConfigBrief(profile: RelayProfile): string {
-  if (isAggregateRelayProfile(profile)) {
-    const aggregate = normalizeAggregateConfig(profile.aggregate, []);
-    return tf("{0} · {1} 个成员", [aggregateStrategyLabel(aggregate.strategy), aggregate.members.length]);
-  }
-  if (profile.relayMode === "official") return profile.officialMixApiKey ? t("混入 API Key") : t("不写 API 文件");
-  return profile.baseUrl || t("未填写 URL");
-}
-
-function relayProfileModeHelp(profile: RelayProfile): string {
-  if (isAggregateRelayProfile(profile)) {
-    return t("聚合供应商只保存成员和策略配置，成员来自已有 API 供应商；切为当前后会通过本地协议代理轮转请求。");
-  }
-  if (profile.relayMode === "official") {
-    if (profile.officialMixApiKey) {
-      return t("此供应商会保留官方登录模式，并把请求混入当前 API Key；Codex增强仍使用兼容模式。");
-    }
-    return t("此供应商会切回官方登录模式，使用 ChatGPT 官方账号，不写入 API Key。");
-  }
-  if (profile.relayMode === "pureApi") {
-    return t("此供应商会同时写入 config.toml 和 auth.json；API Key 也会注入到 provider bearer token。");
-  }
-  return t("此供应商会保留官方登录模式，并把请求混入当前 API Key；Codex增强仍使用兼容模式。");
-}
-
-function relayProfileReadinessText(profile: RelayProfile, relay: RelayResult | null): string {
-  if (isAggregateRelayProfile(profile)) {
-    const aggregate = normalizeAggregateConfig(profile.aggregate, []);
-    return tf("聚合供应商已配置为{0}，包含 {1} 个成员；真实对话会走本地代理轮转。", [aggregateStrategyLabel(aggregate.strategy), aggregate.members.length]);
-  }
-  if (profile.relayMode === "official") {
-    if (profile.officialMixApiKey) {
-      const hasApiFields = profile.baseUrl.trim() && profile.apiKey.trim();
-      if (!relay?.authenticated && !hasApiFields) return t("当前未登录官方账号，也未配置混入 API 的 Base URL / Key。");
-      if (!relay?.authenticated) return t("当前未登录官方账号；官方登录混入 API Key 需要先登录官方账号。");
-      if (!hasApiFields) return t("当前还没有填写混入 API 的 Base URL / Key。");
-      return tf("官方登录已就绪：{0}，会混入当前 API Key。", [relay.accountLabel || t("已登录")]);
-    }
-    return relay?.authenticated
-      ? tf("官方账号已登录：{0}。", [relay.accountLabel || relay.authSource || t("已检测")])
-      : t("当前未登录官方账号；切到官方登录模式后仍需要先在 Codex/ChatGPT 登录。");
-  }
-  const hasFiles = profile.configContents.trim() && profile.authContents.trim();
-  if (!hasFiles) return t("当前供应商还没有完整 config.toml / API Key 存档。");
-  if (relay && !relay.configured) return t("纯 API 配置未完整写入：请检查此供应商是否有 OPENAI_API_KEY，且 config.toml 是否包含 model_provider / provider / base_url。");
-  return t("纯 API 就绪：会同时写入 config.toml 和 auth.json。");
-}
-
-function relayProfileSwitchCommand(profile: RelayProfile): "clear_relay_injection" | "apply_relay_injection" | "apply_pure_api_injection" {
-  if (isAggregateRelayProfile(profile)) return "apply_relay_injection";
-  if (profile.relayMode === "pureApi") return "apply_pure_api_injection";
-  if (profile.relayMode === "official" && !profile.officialMixApiKey) return "clear_relay_injection";
-  if (profile.configContents.trim()) return "apply_relay_injection";
-  return profile.officialMixApiKey ? "apply_relay_injection" : "clear_relay_injection";
-}
-function relayProfileModeSwitchedText(profile: RelayProfile): string {
-  if (isAggregateRelayProfile(profile)) return t("已切换到聚合供应商；真实对话会按所选策略轮转成员。");
-  if (profile.relayMode === "pureApi") return t("已按此供应商切换到纯 API；Codex增强已设为完整增强。");
-  if (profile.officialMixApiKey) return t("已按此供应商使用官方登录，并混入 API Key；Codex增强已设为兼容增强。");
-  return t("已按此供应商切回官方登录；Codex增强已设为兼容增强。");
-}
-
-function withGeneratedRelayFiles(profile: RelayProfile): RelayProfile {
-  if (isAggregateRelayProfile(profile)) {
-    return { ...profile, configContents: "", authContents: "", aggregate: normalizeAggregateConfig(profile.aggregate, []) };
-  }
-  if (profile.relayMode === "official") {
-    return {
-      ...profile,
-      configContents: profile.officialMixApiKey ? buildRelayConfigToml(profile, { includeBearerToken: true }) : "",
-      authContents: profile.authContents || "",
-    };
-  }
-  return {
-    ...profile,
-    configContents: buildRelayConfigToml(profile, { includeBearerToken: false }),
-    authContents: buildRelayAuthJson(profile),
-  };
-}
-
-function buildRelayConfigToml(
-  profile: Pick<RelayProfile, "model" | "baseUrl" | "upstreamBaseUrl" | "apiKey" | "protocol">,
-  options: { includeBearerToken: boolean },
-): string {
-  const baseUrl = profile.protocol === "chatCompletions" ? PROTOCOL_PROXY_BASE_URL : profile.baseUrl.trim();
-  const apiKey = profile.apiKey.trim();
-  const rootLines = [
-    profile.model.trim() ? `model = "${tomlString(profile.model.trim())}"` : null,
-    'model_provider = "custom"',
-    "",
-  ].filter((line): line is string => line !== null);
-  return [
-    ...rootLines,
-    "[model_providers.custom]",
-    'name = "custom"',
-    'wire_api = "responses"',
-    "requires_openai_auth = true",
-    `base_url = "${tomlString(baseUrl)}"`,
-    options.includeBearerToken && apiKey ? `experimental_bearer_token = "${tomlString(apiKey)}"` : null,
-    "",
-    "[features]",
-    "image_generation = true",
-    "",
-  ].filter((line): line is string => line !== null).join("\n");
-}
-
-function buildRelayAuthJson(profile: Pick<RelayProfile, "apiKey">): string {
-  return `${JSON.stringify({ OPENAI_API_KEY: profile.apiKey.trim() }, null, 2)}\n`;
-}
-
-function buildOfficialRelayAuthJson(contents: string): string {
-  const trimmed = contents.trim();
-  if (!trimmed) return "";
-  try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "";
-    delete parsed.OPENAI_API_KEY;
-    return `${JSON.stringify(parsed, null, 2)}\n`;
-  } catch {
-    return "";
-  }
-}
-
-function deriveRelayProfileFromFiles(profile: RelayProfile): RelayProfile {
-  if (isAggregateRelayProfile(profile)) {
-    return normalizeAggregateRelayProfile(profile, null);
-  }
-  const configContents = profile.configContents || "";
-  const authContents = profile.relayMode === "official" ? buildOfficialRelayAuthJson(profile.authContents || "") : profile.authContents || "";
-  const configBaseUrl = codexBaseUrlFromConfig(configContents);
-  const chatUpstreamBaseUrl = rootTomlStringValue(configContents, CHAT_UPSTREAM_BASE_URL_KEY);
-  const isProxyConfig = configBaseUrl === PROTOCOL_PROXY_BASE_URL;
-  const upstreamBaseUrl = profile.upstreamBaseUrl || chatUpstreamBaseUrl || (configBaseUrl && !isProxyConfig ? configBaseUrl : profile.baseUrl || "");
-  const configApiKey = codexExperimentalBearerTokenFromConfig(configContents);
-  const configModel = codexModelFromConfig(configContents);
-  // 如果用户输入了带后缀的模型名，优先保留在界面的「配置模型」字段中；
-  // config.toml 里实际写的是剥离后缀的 slug（由 applyRelayProfilePatchToFiles 处理）。
-  const model = /\[.+\]$/.test(profile.model.trim()) ? profile.model.trim() : configModel;
-  return {
-    ...profile,
-    model,
-    baseUrl: upstreamBaseUrl,
-    upstreamBaseUrl,
-    apiKey: profile.relayMode === "official"
-      ? configApiKey || profile.apiKey || ""
-      : codexApiKeyFromAuth(authContents) || configApiKey || "",
-    contextWindow: codexTopLevelIntFromConfig(configContents, "model_context_window"),
-    autoCompactLimit: codexTopLevelIntFromConfig(configContents, "model_auto_compact_token_limit"),
-    configContents,
-    authContents,
-  };
-}
-
-function applyRelayProfilePatchToFiles(
-  profile: RelayProfile,
-  patch: Partial<RelayProfile>,
-  options: { allowGenerateFiles?: boolean } = {},
-): RelayProfile {
-  let next: RelayProfile = { ...profile, ...patch };
-  if (isAggregateRelayProfile(next)) {
-    return normalizeAggregateRelayProfile(next, null);
-  }
-  const shouldHaveFiles =
-    next.relayMode !== "official" || next.officialMixApiKey || next.configContents.trim() || next.authContents.trim();
-  const needsAuthFile = next.relayMode === "pureApi";
-  if (options.allowGenerateFiles && shouldHaveFiles && (!next.configContents.trim() || (needsAuthFile && !next.authContents.trim()))) {
-    next = withGeneratedRelayFiles(next);
-  }
-
-  if ("model" in patch) {
-    // 模型后缀（如 [1M]）仅供 CodexPlusPlus 内部使用，写入 config.toml 前需剥离，
-    // 否则 codex 会按带后缀的字符串去匹配 catalog slug，导致窗口回退到默认值。
-    const { slug } = parseModelSuffix(patch.model || "");
-    next.configContents = setRootTomlStringKey(next.configContents, "model", slug);
-  }
-  if ("apiKey" in patch) {
-    if (next.relayMode === "pureApi") {
-      next.authContents = setAuthOpenAiApiKey(next.authContents, patch.apiKey || "");
-      next.configContents = removeCodexExperimentalBearerToken(next.configContents);
-    } else {
-      next.configContents = setCodexExperimentalBearerToken(next.configContents, patch.apiKey || "");
-    }
-  }
-  if ("baseUrl" in patch) {
-    next.upstreamBaseUrl = patch.baseUrl || "";
-  }
-  if ("upstreamBaseUrl" in patch) {
-    next.baseUrl = patch.upstreamBaseUrl || "";
-  }
-  if ("baseUrl" in patch || "upstreamBaseUrl" in patch || "protocol" in patch) {
-    const baseUrlForConfig = next.protocol === "chatCompletions" ? PROTOCOL_PROXY_BASE_URL : next.upstreamBaseUrl || next.baseUrl;
-    next.configContents = setCodexProviderStringKey(next.configContents, "base_url", baseUrlForConfig);
-    next.configContents = removeRootTomlKey(next.configContents, CHAT_UPSTREAM_BASE_URL_KEY);
-  }
-  if ("contextWindow" in patch) {
-    next.configContents = setRootTomlIntKey(next.configContents, "model_context_window", patch.contextWindow || "");
-  }
-  if ("autoCompactLimit" in patch) {
-    next.configContents = setRootTomlIntKey(
-      next.configContents,
-      "model_auto_compact_token_limit",
-      patch.autoCompactLimit || "",
-    );
-  }
-  if ("relayMode" in patch || "officialMixApiKey" in patch) {
-    if (next.relayMode === "official" && !next.officialMixApiKey) {
-      next.configContents = "";
-      next.authContents = buildOfficialRelayAuthJson(next.authContents);
-    } else if (options.allowGenerateFiles && (!next.configContents.trim() || (next.relayMode === "pureApi" && !next.authContents.trim()))) {
-      next = withGeneratedRelayFiles(next);
-    }
-  }
-
-  return deriveRelayProfileFromFiles(next);
-}
-
-function codexModelFromConfig(contents: string): string {
-  for (const line of contents.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    if (trimmed.startsWith("[")) break;
-    const match = /^model\s*=\s*(["'])(.*)\1\s*$/.exec(trimmed);
-    if (match) return match[2].replace(/\\(["'\\])/g, "$1");
-  }
-  return "";
-}
-
-/// 解析模型后缀语法，如 deepseek-v4-flash[1M] -> { slug: "deepseek-v4-flash", window: 1000000 }
-/// 非法或没有后缀时返回原串作为 slug。
-function parseModelSuffix(raw: string): { slug: string; window?: number } {
-  const trimmed = raw.trim();
-  const match = /^(.*?)\[(\d+(?:[KkMm])?)\]$/.exec(trimmed);
-  if (!match) return { slug: trimmed };
-  const inner = match[2];
-  const numPart = inner.replace(/[KkMm]$/, "");
-  const multiplier = inner.endsWith("K") || inner.endsWith("k") ? 1_000
-    : inner.endsWith("M") || inner.endsWith("m") ? 1_000_000
-    : 1;
-  const window = Number.parseInt(numPart, 10) * multiplier;
-  if (!Number.isFinite(window) || window <= 0) return { slug: trimmed };
-  return { slug: match[1].trim(), window };
-}
-
-function codexBaseUrlFromConfig(contents: string): string {
-  return codexProviderStringFromConfig(contents, "base_url");
-}
-
-function codexExperimentalBearerTokenFromConfig(contents: string): string {
-  return codexProviderStringFromConfig(contents, "experimental_bearer_token");
-}
-
-function codexProviderStringFromConfig(contents: string, key: string): string {
-  const provider = rootTomlStringValue(contents, "model_provider");
-  const targetSection = provider ? `model_providers.${provider}` : "";
-  const lines = contents.split(/\r?\n/);
-  let currentSection = "";
-  const matches: string[] = [];
-
-  for (const line of lines) {
-    const section = tomlSectionName(line);
-    if (section !== null) {
-      currentSection = section;
-      continue;
-    }
-    const value = tomlStringAssignmentValue(line, key);
-    if (value === null) continue;
-    if (targetSection && currentSection === targetSection) return value;
-    if (!currentSection || !currentSection.startsWith("model_providers.")) matches.push(value);
-  }
-
-  return matches.length === 1 ? matches[0] : "";
-}
-
-function codexApiKeyFromAuth(contents: string): string {
-  try {
-    const parsed = JSON.parse(contents || "{}") as { OPENAI_API_KEY?: unknown };
-    return typeof parsed.OPENAI_API_KEY === "string" ? parsed.OPENAI_API_KEY : "";
-  } catch {
-    return "";
-  }
-}
-
-function codexTopLevelIntFromConfig(contents: string, key: string): string {
-  const topLevel = splitTomlRootAndTables(contents).root;
-  const pattern = new RegExp(`^\\s*${key}\\s*=\\s*(\\d+)\\s*(?:#.*)?$`);
-  for (const line of topLevel.split(/\r?\n/)) {
-    const match = pattern.exec(line);
-    if (match) return match[1];
-  }
-  return "";
-}
-
-function rootTomlStringValue(contents: string, key: string): string {
-  const topLevel = splitTomlRootAndTables(contents).root;
-  for (const line of topLevel.split(/\r?\n/)) {
-    const value = tomlStringAssignmentValue(line, key);
-    if (value !== null) return value;
-  }
-  return "";
-}
-
-function tomlSectionName(line: string): string | null {
-  const match = /^\s*\[([^\]]+)\]\s*$/.exec(line);
-  return match ? match[1].trim() : null;
-}
-
-function tomlStringAssignmentValue(line: string, key: string): string | null {
-  const match = new RegExp(`^\\s*${key}\\s*=\\s*([\"'])(.*)\\1\\s*(?:#.*)?$`).exec(line.trim());
-  if (!match) return null;
-  return match[2].replace(/\\(["'\\])/g, "$1");
-}
-
-function setAuthOpenAiApiKey(contents: string, apiKey: string): string {
-  let parsed: Record<string, unknown> = {};
-  try {
-    const value = JSON.parse(contents || "{}");
-    if (value && typeof value === "object" && !Array.isArray(value)) parsed = value as Record<string, unknown>;
-  } catch {
-    parsed = {};
-  }
-  parsed.OPENAI_API_KEY = apiKey.trim();
-  return `${JSON.stringify(parsed, null, 2)}\n`;
-}
-
-function setRootTomlStringKey(contents: string, key: string, value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return removeRootTomlKey(contents, key);
-  return setRootTomlLine(contents, key, `${key} = "${tomlString(trimmed)}"`);
-}
-
-function setRootTomlIntKey(contents: string, key: string, value: string): string {
-  const trimmed = value.replace(/[^\d]/g, "");
-  if (!trimmed) return removeRootTomlKey(contents, key);
-  return setRootTomlLine(contents, key, `${key} = ${trimmed}`);
-}
-
-function setRootTomlLine(contents: string, key: string, lineText: string): string {
-  const lines = contents.split(/\r?\n/);
-  const firstTable = lines.findIndex((line) => /^\s*\[[^\]]+\]\s*$/.test(line));
-  const rootEnd = firstTable >= 0 ? firstTable : lines.length;
-  for (let index = 0; index < rootEnd; index += 1) {
-    if (new RegExp(`^\\s*${key}\\s*=`).test(lines[index])) {
-      lines[index] = lineText;
-      return ensureTrailingNewline(lines.join("\n").trimEnd());
-    }
-  }
-  const insertAt = key === "model" ? 0 : rootEnd;
-  lines.splice(insertAt, 0, lineText);
-  return ensureTrailingNewline(lines.join("\n").trimEnd());
-}
-
-function setCodexProviderStringKey(contents: string, key: string, value: string): string {
-  const provider = rootTomlStringValue(contents, "model_provider") || "custom";
-  let next = contents;
-  if (!rootTomlStringValue(next, "model_provider")) {
-    next = setRootTomlStringKey(next, "model_provider", provider);
-  }
-  next = ensureCodexProviderDefaults(next, provider);
-  return setTomlSectionStringKey(next, `model_providers.${provider}`, key, value);
-}
-
-function setCodexExperimentalBearerToken(contents: string, apiKey: string): string {
-  const trimmed = apiKey.trim();
-  return trimmed
-    ? setCodexProviderStringKey(contents, "experimental_bearer_token", trimmed)
-    : removeCodexExperimentalBearerToken(contents);
-}
-
-function removeCodexExperimentalBearerToken(contents: string): string {
-  const provider = rootTomlStringValue(contents, "model_provider") || "custom";
-  return removeTomlSectionKey(contents, `model_providers.${provider}`, "experimental_bearer_token");
-}
-
-function ensureCodexProviderDefaults(contents: string, provider: string): string {
-  let next = contents;
-  const section = `model_providers.${provider}`;
-  next = setTomlSectionStringKey(next, section, "name", provider);
-  next = setTomlSectionStringKey(next, section, "wire_api", "responses");
-  return setTomlSectionBoolKey(next, section, "requires_openai_auth", true);
-}
-
-function setTomlSectionBoolKey(contents: string, sectionName: string, key: string, value: boolean): string {
-  return setTomlSectionRawKey(contents, sectionName, key, value ? "true" : "false");
-}
-
-function setTomlSectionStringKey(contents: string, sectionName: string, key: string, value: string): string {
-  return setTomlSectionRawKey(contents, sectionName, key, `"${tomlString(value.trim())}"`);
-}
-
-function setTomlSectionRawKey(contents: string, sectionName: string, key: string, value: string): string {
-  const lines = contents.split(/\r?\n/);
-  let sectionStart = -1;
-  let sectionEnd = lines.length;
-  for (let index = 0; index < lines.length; index += 1) {
-    const section = tomlSectionName(lines[index]);
-    if (section === null) continue;
-    if (sectionStart >= 0) {
-      sectionEnd = index;
-      break;
-    }
-    if (section === sectionName) sectionStart = index;
-  }
-  if (sectionStart < 0) {
-    const prefix = ensureTrailingNewline(lines.join("\n").trimEnd()).trimEnd();
-    return joinTomlSections([prefix, `[${sectionName}]\n${key} = ${value}`]);
-  }
-  const replacement = `${key} = ${value}`;
-  for (let index = sectionStart + 1; index < sectionEnd; index += 1) {
-    if (new RegExp(`^\\s*${key}\\s*=`).test(lines[index])) {
-      lines[index] = replacement;
-      return ensureTrailingNewline(lines.join("\n").trimEnd());
-    }
-  }
-  let insertAt = sectionEnd;
-  while (insertAt > sectionStart + 1 && lines[insertAt - 1].trim() === "") insertAt -= 1;
-  lines.splice(insertAt, 0, replacement);
-  return ensureTrailingNewline(lines.join("\n").trimEnd());
-}
-
-function removeTomlSectionKey(contents: string, sectionName: string, key: string): string {
-  const lines = contents.split(/\r?\n/);
-  let sectionStart = -1;
-  let sectionEnd = lines.length;
-  for (let index = 0; index < lines.length; index += 1) {
-    const section = tomlSectionName(lines[index]);
-    if (section === null) continue;
-    if (sectionStart >= 0) {
-      sectionEnd = index;
-      break;
-    }
-    if (section === sectionName) sectionStart = index;
-  }
-  if (sectionStart < 0) return contents;
-  const next = lines.filter((line, index) => {
-    if (index <= sectionStart || index >= sectionEnd) return true;
-    return !new RegExp(`^\\s*${key}\\s*=`).test(line);
-  });
-  return ensureTrailingNewline(next.join("\n").trimEnd());
-}
-
-function relayProfileSwitchValidation(profile: RelayProfile): string | null {
-  if (isAggregateRelayProfile(profile)) {
-    return aggregateRelayProfileValidation(profile);
-  }
-  if (profile.relayMode === "official" && !profile.officialMixApiKey) return null;
-  if (!profile.configContents.trim()) {
-    return tf("供应商「{0}」缺少独立 config.toml，已停止切换，避免继续显示上一套配置文件。请先在该供应商详情里保存 config.toml。", [profile.name || profile.id]);
-  }
-  if (profile.relayMode !== "official" || !authJsonHasOpenAiApiKey(profile.authContents)) return null;
-  return t("官方混合 API 不应在 auth.json 中保存 OPENAI_API_KEY。请清理此供应商的 auth.json 后再切换。");
-}
-
-function relayProfileUsesLiveFiles(profile: RelayProfile): boolean {
-  return profile.relayMode !== "official" || profile.officialMixApiKey;
-}
-
-function authJsonHasOpenAiApiKey(contents: string): boolean {
-  const trimmed = contents.trim();
-  if (!trimmed) return false;
-  try {
-    const value = JSON.parse(trimmed);
-    return !!value && typeof value === "object" && typeof value.OPENAI_API_KEY === "string" && value.OPENAI_API_KEY.trim().length > 0;
-  } catch {
-    return /"OPENAI_API_KEY"\s*:/.test(trimmed);
-  }
-}
-
-function tomlString(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-}
-
-function syncLegacyRelayFields(settings: BackendSettings): BackendSettings {
-  const relayProfiles = settings.relayProfiles.map((profile) =>
-    isAggregateRelayProfile(profile) ? normalizeAggregateRelayProfile(profile, { ...settings, relayProfiles: settings.relayProfiles }) : deriveRelayProfileFromFiles(profile),
-  );
-  const active = activeRelayProfile({ ...settings, relayProfiles });
-  const aggregateRelayProfiles = normalizeAggregateProfilesFromRelayProfiles(relayProfiles);
-  const activeAggregateRelayId = isAggregateRelayProfile(active) ? active.id : "";
-  return {
-    ...settings,
-    relayProfiles,
-    activeRelayId: active.id,
-    relayBaseUrl: isAggregateRelayProfile(active) ? PROTOCOL_PROXY_BASE_URL : active.baseUrl,
-    relayApiKey: active.apiKey,
-    aggregateRelayProfiles,
-    activeAggregateRelayId,
-  };
-}
-
-function normalizeAggregateProfilesFromRelayProfiles(profiles: RelayProfile[]): AggregateRelayProfile[] {
-  const candidates = profiles.filter((profile) => !isAggregateRelayProfile(profile));
-  return profiles.filter(isAggregateRelayProfile).map((profile) => {
-    const aggregate = normalizeAggregateConfig(profile.aggregate, candidates);
-    return {
-      id: profile.id,
-      name: profile.name || t("聚合供应商"),
-      strategy: aggregate.strategy,
-      members: aggregate.members.map((member) => ({
-        relayId: member.profileId,
-        weight: clampAggregateWeight(member.weight),
-      })),
-    };
-  });
-}
-function updateRelayProfile(settings: BackendSettings, id: string, patch: Partial<RelayProfile>): BackendSettings {
-  if (patch.relayMode === "aggregate" || patch.aggregate) {
-    return syncLegacyRelayFields({
-      ...settings,
-      relayProfiles: settings.relayProfiles.map((profile) =>
-        profile.id === id ? normalizeAggregateRelayProfile({ ...profile, ...patch }, settings) : profile,
-      ),
-    });
-  }
-  return syncLegacyRelayFields({
-    ...settings,
-    relayProfiles: settings.relayProfiles.map((profile) => {
-      if (profile.id !== id) return profile;
-      return deriveRelayProfileFromFiles({ ...profile, ...patch });
-    }),
-  });
-}
-
-function createRelayProfile(settings: BackendSettings): RelayProfile {
-  const id = `relay-${Date.now().toString(36)}`;
-  const contextSelection = contextSelectionForAllEntries(settings);
-  const next = {
-    id,
-    name: tf("供应商 {0}", [settings.relayProfiles.length + 1]),
-    model: "",
-    baseUrl: defaultSettings.relayBaseUrl,
-    upstreamBaseUrl: defaultSettings.relayBaseUrl,
-    apiKey: "",
-    protocol: "responses" as RelayProtocol,
-    relayMode: "official" as RelayMode,
-    officialMixApiKey: false,
-    testModel: "",
-    configContents: "",
-    authContents: "",
-    useCommonConfig: true,
-    contextSelection,
-    contextSelectionInitialized: true,
-    contextWindow: "",
-    autoCompactLimit: "",
-    modelList: "",
-    modelWindows: "",
-    userAgent: "",
-  };
-  return withGeneratedRelayFiles(next);
-}
-
-function createAggregateRelayProfile(settings: BackendSettings): RelayProfile {
-  const id = `aggregate-${Date.now().toString(36)}`;
-  const contextSelection = contextSelectionForAllEntries(settings);
-  const candidates = aggregateMemberCandidates(settings, id);
-  return normalizeAggregateRelayProfile(
-    {
-      id,
-      name: tf("聚合供应商 {0}", [settings.relayProfiles.filter(isAggregateRelayProfile).length + 1]),
-      model: "",
-      baseUrl: "",
-      upstreamBaseUrl: "",
-      apiKey: "",
-      protocol: "responses",
-      relayMode: "aggregate",
-      officialMixApiKey: false,
-      testModel: "",
-      configContents: "",
-      authContents: "",
-      useCommonConfig: true,
-      contextSelection,
-      contextSelectionInitialized: true,
-      contextWindow: "",
-      autoCompactLimit: "",
-      modelList: "",
-      modelWindows: "",
-      userAgent: "",
-      aggregate: {
-        strategy: "failover",
-        members: candidates.slice(0, 1).map((profile) => ({ profileId: profile.id, weight: 1 })),
-      },
-    },
-    settings,
-  );
-}
-
-function addRelayProfile(settings: BackendSettings, profile: RelayProfile): BackendSettings {
-  const nextWithFiles = isAggregateRelayProfile(profile)
-    ? normalizeAggregateRelayProfile(profile, settings)
-    : deriveRelayProfileFromFiles(
-        profile.configContents.trim() || profile.authContents.trim() ? profile : withGeneratedRelayFiles(profile),
-      );
-  const activeId = settings.relayProfiles.some((item) => item.id === settings.activeRelayId)
-    ? settings.activeRelayId
-    : activeRelayProfile(settings).id;
-  return syncLegacyRelayFields({
-    ...settings,
-    relayProfiles: [...settings.relayProfiles, nextWithFiles],
-    activeRelayId: activeId,
-  });
-}
-
-function duplicateRelayProfile(settings: BackendSettings, id: string): BackendSettings {
-  const sourceIndex = settings.relayProfiles.findIndex((profile) => profile.id === id);
-  const source = settings.relayProfiles[sourceIndex] || activeRelayProfile(settings);
-  const nextId = `relay-${Date.now().toString(36)}`;
-  const next = {
-    ...source,
-    id: nextId,
-    name: tf("{0} 副本", [source.name || t("未命名供应商")]),
-  };
-  const normalizedNext = isAggregateRelayProfile(next) ? normalizeAggregateRelayProfile(next, settings) : next;
-  const relayProfiles = [...settings.relayProfiles];
-  relayProfiles.splice(sourceIndex >= 0 ? sourceIndex + 1 : relayProfiles.length, 0, normalizedNext);
-  return syncLegacyRelayFields({
-    ...settings,
-    relayProfiles,
-  });
-}
-
-function reorderRelayProfiles(settings: BackendSettings, sourceId: string, targetId: string): BackendSettings {
-  if (sourceId === targetId) return settings;
-  const sourceIndex = settings.relayProfiles.findIndex((profile) => profile.id === sourceId);
-  const targetIndex = settings.relayProfiles.findIndex((profile) => profile.id === targetId);
-  if (sourceIndex < 0 || targetIndex < 0) return settings;
-  const relayProfiles = [...settings.relayProfiles];
-  const [moved] = relayProfiles.splice(sourceIndex, 1);
-  relayProfiles.splice(targetIndex, 0, moved);
-  return syncLegacyRelayFields({
-    ...settings,
-    relayProfiles,
-  });
-}
-
-function removeRelayProfile(settings: BackendSettings, id: string): BackendSettings {
-  const profiles = settings.relayProfiles.filter((profile) => profile.id !== id);
-  const scrubbedProfiles = profiles.map((profile) =>
-    isAggregateRelayProfile(profile)
-      ? normalizeAggregateRelayProfile(
-          {
-            ...profile,
-            aggregate: {
-              ...normalizeAggregateConfig(profile.aggregate, []),
-              members: normalizeAggregateConfig(profile.aggregate, []).members.filter((member) => member.profileId !== id),
-            },
-          },
-          { ...settings, relayProfiles: profiles },
-        )
-      : profile,
-  );
-  return syncLegacyRelayFields({
-    ...settings,
-    relayProfiles: scrubbedProfiles.length ? scrubbedProfiles : defaultSettings.relayProfiles,
-    activeRelayId: settings.activeRelayId === id ? scrubbedProfiles[0]?.id || "default" : settings.activeRelayId,
-  });
-}
-
-const aggregateStrategyOptions: Array<{ value: RelayAggregateStrategy; label: string; description: string }> = [
-  {
-    value: "failover",
-    label: t("失败切换"),
-    description: t("按成员顺序请求，失败后切到下一个供应商。"),
-  },
-  {
-    value: "conversationRoundRobin",
-    label: t("按对话轮转"),
-    description: t("同一对话保持一个成员，不同对话依次分配。"),
-  },
-  {
-    value: "requestRoundRobin",
-    label: t("按请求轮转"),
-    description: t("每次请求按成员顺序切换，适合均匀摊请求量。"),
-  },
-  {
-    value: "weightedRoundRobin",
-    label: t("权重轮转"),
-    description: t("按成员权重分配请求，权重越高承担越多。"),
-  },
-];
-
-function isAggregateRelayProfile(profile: Pick<RelayProfile, "relayMode" | "aggregate">): boolean {
-  return profile.relayMode === "aggregate" || !!profile.aggregate;
-}
-
-function normalizeAggregateRelayProfile(profile: RelayProfile, settings: BackendSettings | null): RelayProfile {
-  const candidates = settings ? aggregateMemberCandidates(settings, profile.id) : [];
-  const aggregate = normalizeAggregateConfig(profile.aggregate, candidates);
-  return {
-    ...profile,
-    baseUrl: "",
-    upstreamBaseUrl: "",
-    apiKey: "",
-    protocol: "responses",
-    relayMode: "aggregate",
-    officialMixApiKey: false,
-    configContents: "",
-    authContents: "",
-    aggregate,
-  };
-}
-
-function normalizeAggregateConfig(
-  aggregate: RelayAggregateConfig | null | undefined,
-  candidates: RelayProfile[],
-): RelayAggregateConfig {
-  const candidateIds = new Set(candidates.map((profile) => profile.id));
-  const seen = new Set<string>();
-  const strategy: RelayAggregateStrategy =
-    aggregate?.strategy && aggregateStrategyOptions.some((option) => option.value === aggregate.strategy)
-      ? aggregate.strategy
-      : "failover";
-  const members = (aggregate?.members ?? [])
-    .filter((member) => member.profileId && !seen.has(member.profileId))
-    .filter((member) => !candidateIds.size || candidateIds.has(member.profileId))
-    .map((member) => {
-      seen.add(member.profileId);
-      return { profileId: member.profileId, weight: clampAggregateWeight(member.weight) };
-    });
-  return { strategy, members };
-}
-
-function aggregateMemberCandidates(settings: BackendSettings, aggregateId: string): RelayProfile[] {
-  return settings.relayProfiles.filter(
-    (profile) => profile.id !== aggregateId && !isAggregateRelayProfile(profile) && isApiRelayProfile(profile),
-  );
-}
-
-function isApiRelayProfile(profile: RelayProfile): boolean {
-  return Boolean(profile.baseUrl.trim() && profile.apiKey.trim());
-}
-
-function clampAggregateWeight(value: number): number {
-  if (!Number.isFinite(value)) return 1;
-  return Math.max(1, Math.min(999, Math.round(value)));
-}
-
-function aggregateStrategyLabel(strategy: RelayAggregateStrategy): string {
-  return aggregateStrategyOptions.find((option) => option.value === strategy)?.label ?? t("失败切换");
-}
-
-function aggregateStrategyHelp(strategy: RelayAggregateStrategy): string {
-  if (strategy === "failover") return t("失败切换会保留成员顺序，优先使用第一个可用供应商。");
-  if (strategy === "conversationRoundRobin") return t("按对话轮转会让同一对话尽量保持固定成员，降低上下文漂移。");
-  if (strategy === "requestRoundRobin") return t("按请求轮转会逐请求切换成员，适合供应商能力接近的场景。");
-  return t("权重轮转会读取每个成员的权重值，权重越高的成员获得更多请求。");
-}
-
-function aggregateRelayProfileValidation(profile: RelayProfile): string | null {
-  const aggregate = normalizeAggregateConfig(profile.aggregate, []);
-  return aggregate.members.length >= 1 ? null : t("聚合供应商至少需要勾选 1 个已填写 Base URL / Key 的 API 供应商。");
-}
-
-function numberOrDefault(value: string, fallback: number) {
-  const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function splitLogLines(text: string) {
-  return text.trimEnd().split(/\r?\n/).filter((line, index, lines) => line.length > 0 || index < lines.length - 1);
-}
-
-function zedStrategyLabel(strategy: ZedOpenStrategy) {
-  if (strategy === "reuseWindow") return t("复用窗口");
-  if (strategy === "newWindow") return t("新窗口");
-  if (strategy === "default") return t("Zed 默认行为");
-  return t("加入当前工作区");
-}
-
-function zedRemoteHostLabel(project: ZedRemoteProject) {
-  const user = project.ssh.user ? `${project.ssh.user}@` : "";
-  const port = project.ssh.port ? `:${project.ssh.port}` : "";
-  return `${user}${project.ssh.host}${port}`;
-}
-
-function zedRemoteSourceLabel(source: string) {
-  if (source === "currentThread") return t("当前会话");
-  if (source === "codexRemoteProject") return "Codex remote project";
-  if (source === "threadWorkspaceHint") return "Thread workspace hint";
-  if (source === "sqliteThreadCwd") return "SQLite cwd";
-  if (source === "recent") return t("最近打开");
-  return source || t("未知来源");
-}
-
-function formatTime(value: number) {
-  if (!value) return "-";
-  return new Date(value).toLocaleString("zh-CN");
-}
-
-function formatDuration(startedAtMs: number): string {
-  if (!startedAtMs) return "-";
-  const elapsed = Date.now() - startedAtMs;
-  if (elapsed < 0) return formatTime(startedAtMs);
-  const mins = Math.floor(elapsed / 60000);
-  if (mins < 1) return t("刚刚启动");
-  if (mins < 60) return tf("已运行 {0} 分钟", [mins]);
-  const hours = Math.floor(mins / 60);
-  const remainMins = mins % 60;
-  return tf("已运行 {0} 小时 {1} 分钟", [hours, remainMins]);
-}
-
-function stringifyError(error: unknown) {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
-
-function loadInitialTheme(): Theme {
-  if (typeof window === "undefined") return "dark";
-  return window.localStorage.getItem("codex-plus-theme") === "light" ? "light" : "dark";
-}
-
-function loadInitialRoute(): Route {
-  if (typeof window === "undefined") return "overview";
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("showUpdate") === "1" || window.location.hash === "#about") {
-    return "about";
-  }
-  return "overview";
-}
+// 供应商编辑纯函数依赖的默认设置与上下文全选（见 relay-profile-editing.ts）。
+configureRelayProfileEditing({
+  defaultRelayBaseUrl: () => defaultSettings.relayBaseUrl,
+  defaultRelayProfiles: () => defaultSettings.relayProfiles,
+  contextSelectionForAllEntries,
+});

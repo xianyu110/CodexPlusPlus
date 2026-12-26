@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Codex++ Manager",
-  "version": "1.2.47",
-  "identifier": "com.bigpizzav3.codexplusplus.manager",
+  "productName": "Codex++",
+  "version": "2.9.20",
+  "identifier": "com.bigpizzav3.codexplusplus",
   "build": {
     "beforeDevCommand": "npm run vite:dev",
     "beforeBuildCommand": "npm run vite:build",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://127.0.0.1:1420",
     "frontendDist": "../dist"
   },
   "app": {
@@ -14,7 +14,7 @@
       {
         "create": false,
         "label": "main",
-        "title": "Codex++ 管理工具",
+        "title": "Codex++",
         "width": 1180,
         "height": 820,
         "minWidth": 960,
@@ -22,18 +22,15 @@
       }
     ],
     "security": {
-      "csp": null,
-      "assetProtocol": {
-        "enable": true,
-        "scope": [
-          "$HOME/.codex-session-delete/dream-skin/**"
-        ]
-      }
+      "csp": "default-src 'self' asset: http://asset.localhost https://asset.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost https:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:* https://localhost:* ws://127.0.0.1:* ws://localhost:*"
     }
   },
   "bundle": {
-    "active": true,
+    "active": false,
     "targets": "all",
+    "macOS": {
+      "infoPlist": "Info.plist"
+    },
     "icon": [
       "icons/icon.ico"
     ]

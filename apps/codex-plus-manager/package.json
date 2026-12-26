@@ -1,14 +1,14 @@
 {
   "name": "codex-plus-manager",
-  "version": "1.2.47",
+  "version": "2.9.20",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
-    "build": "cargo build -p codex-plus-launcher --release && tauri build",
+    "build": "tauri build",
     "check": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test \"src/*.test.ts\"",
+    "test": "node --test \"src/*.test.ts\" ../../scripts/tests/weixin-desktop-sync.test.cjs \"../../assets/inject/model-picker-*.test.cjs\" ../../assets/inject/feature-lab.test.cjs ../../assets/inject/retired-features.test.cjs ../../assets/inject/daily-quota.test.cjs ../../assets/inject/local-project-index.test.cjs ../../assets/extensions/native-image-route/tests/policy.test.mjs",
     "vite:dev": "vite --host 127.0.0.1 --port 1420",
     "vite:build": "vite build"
   },
@@ -16,27 +16,30 @@
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
-    "@fontsource/inter": "^5.2.8",
     "@fontsource/jetbrains-mono": "^5.2.8",
     "@radix-ui/react-slot": "^1.1.2",
     "@tauri-apps/api": "^2.0.0",
-    "@tauri-apps/cli": "^2.0.0",
     "@tauri-apps/plugin-dialog": "^2.7.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "tailwind-merge": "^2.5.5",
-    "typescript": "^5.8.0",
-    "vite": "^6.0.0"
+    "tailwind-merge": "^2.5.5"
   },
   "devDependencies": {
+    "@babel/parser": "7.29.3",
+    "@babel/traverse": "7.29.0",
     "@tailwindcss/vite": "^4.0.0",
+    "@tauri-apps/cli": "^2.0.0",
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
-    "tailwindcss": "^4.0.0"
+    "esbuild": "0.25.12",
+    "postcss": "8.5.15",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.0.0"
   }
 }

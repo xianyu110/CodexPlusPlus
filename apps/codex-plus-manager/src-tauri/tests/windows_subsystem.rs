@@ -37,7 +37,25 @@ fn manager_repeated_launch_activates_existing_window() {
         .expect("read manager lib.rs");
 
     assert!(lib_rs.contains("focus_existing_manager_window();"));
-    assert!(lib_rs.contains("windows_activate_process_window"));
+    // 管理器二次启动只唤起可见窗口，隐藏/已销毁的主窗口交给请求文件，
+    // 不能用会 ShowWindow 隐藏窗口的版本，否则会翻出托盘快捷面板（issue #3223）。
+    assert!(lib_rs.contains("windows_activate_visible_process_window(process.process_id)"));
+    assert!(!lib_rs.contains("windows_activate_process_window("));
+    assert!(lib_rs.contains("window_activation_request_path()"));
+    // 关窗的两个入口都要让此前的激活请求作废（#3955）。
+    assert_eq!(
+        lib_rs.matches("ACTIVATION_REQUESTS.note_hidden(").count(),
+        2
+    );
+
+    // 启动器唤起 Codex 的行为不变：仍可显示隐藏的 Codex 窗口。
+    let launcher_rs = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../codex-plus-launcher/src/main.rs"
+    ))
+    .expect("read launcher main.rs");
+    assert!(launcher_rs.contains(".any(codex_plus_core::windows_activate_process_window)"));
+    assert!(!launcher_rs.contains("windows_activate_visible_process_window"));
 }
 
 #[test]
@@ -55,24 +73,160 @@ fn manager_close_minimizes_to_tray_without_confirmation() {
     let lib_rs = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
         .expect("read manager lib.rs");
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app_tsx = manifest_dir.parent().unwrap().join("src/App.tsx");
-    let app_tsx = std::fs::read_to_string(&app_tsx).expect("read manager App.tsx");
+    let app_tsx = read_manager_app_source(manifest_dir);
 
     assert!(!lib_rs.contains("MessageDialogButtons"));
     assert!(!lib_rs.contains(".dialog()"));
     assert!(!lib_rs.contains("manager://close-requested"));
     assert!(lib_rs.contains("let _ = close_event_window.hide();"));
-    assert!(lib_rs.contains("startup_is_transient()"));
-    assert!(lib_rs.contains("arg == \"--transient\""));
+    assert!(!lib_rs.contains("startup_is_transient()"));
+    // 登录启动可以按已有设置隐藏窗口，手动打开仍保持可见。
+    // #3794 / #3909：窗口先按隐藏创建，等前端就绪（或兜底超时）后再在主线程显示，避免闪一帧空白。
+    assert!(lib_rs.contains("build_main_window(app.handle(), url, false)"));
+    assert!(lib_rs.contains("main_window_wait_ready().await"));
+    assert!(lib_rs.contains("schedule_show_main_window_when_ready"));
+    assert!(lib_rs.contains("reveal_main_window_now(&ready_app, window, maximize)"));
+    assert!(lib_rs.contains(".visible(visible)"));
+    assert!(lib_rs.contains("codex_plus_launcher::shutdown()"));
     assert!(!app_tsx.contains("CloseConfirmDialog"));
     assert!(app_tsx.contains("manager_exit_app"));
     assert!(app_tsx.contains("manager_hide_to_tray"));
 }
 
+// issue #2677：轻量模式。关窗先隐藏、稍后销毁主窗口释放 WebView；所有打开入口按原配置重建；
+// 最后一个窗口销毁触发的退出请求（不带退出码）不能把后台一起退掉。
+#[test]
+fn manager_lightweight_mode_destroys_and_rebuilds_the_main_window() {
+    let lib_rs = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
+        .expect("read manager lib.rs");
+    let lightweight_rs =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lightweight.rs"))
+            .expect("read manager lightweight.rs");
+    let tray_panel_rs =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tray_panel.rs"))
+            .expect("read manager tray_panel.rs");
+
+    // 关窗：照旧隐藏，再按开关排期销毁。
+    assert!(lib_rs.contains("lightweight::schedule_release(&close_event_app);"));
+    assert!(lightweight_rs.contains("if !enabled() {"));
+    assert!(lightweight_rs.contains("window.destroy()"));
+    // 销毁只针对仍隐藏的窗口，重新打开或获得焦点会取消。
+    assert!(lightweight_rs.contains("window.is_visible().unwrap_or(true)"));
+    assert!(lib_rs.contains("lightweight::cancel_pending_release();"));
+    // 打开入口统一走 show_main_window → ensure_main_window，窗口不在就按原配置重建。
+    assert!(lib_rs.contains("fn ensure_main_window"));
+    assert!(lib_rs.contains("build_main_window(app_handle, MAIN_WINDOW_URL, false)"));
+    assert_eq!(
+        lib_rs.matches("tauri::WebviewWindowBuilder::new(").count(),
+        1
+    );
+    assert!(!lib_rs.contains("get_webview_window(\"main\")"));
+    // 最后一个窗口销毁不等于退出。
+    assert!(lib_rs.contains("if code.is_none() && !APP_EXITING.load(Ordering::SeqCst) {"));
+    // 快捷面板的「打开」可能要建窗口，不能是同步命令（Windows 上会死锁）。
+    assert!(tray_panel_rs.contains("pub async fn tray_panel_action"));
+    assert!(lightweight_rs.contains("pub async fn main_window_prepare"));
+}
+
+#[test]
+fn macos_tray_panel_is_shown_with_rounded_corners() {
+    let panel_rs =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tray_panel.rs"))
+            .expect("read tray_panel.rs");
+
+    // 显示之后再裁圆角，阴影才会按圆角轮廓重算。
+    let shown = panel_rs.find("let _ = window.show();").expect("panel shows the window");
+    let rounded = panel_rs
+        .find("round_corners(app, &window);")
+        .expect("panel rounds its corners");
+    assert!(shown < rounded);
+    assert!(panel_rs.contains("codex_plus_core::macos_window::round_corners("));
+    assert!(panel_rs.contains("app.run_on_main_thread("));
+}
+
+#[test]
+fn manager_keeps_a_visible_brand_tray_and_click_menu_when_hiding_the_macos_dock_icon() {
+    let lib_rs = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
+        .expect("read manager lib.rs");
+
+    assert!(lib_rs.contains("tauri::ActivationPolicy::Accessory"));
+    assert!(lib_rs.contains("tauri::ActivationPolicy::Regular"));
+    assert!(lib_rs.contains("set_manager_activation_policy(&close_event_app, false)"));
+    assert!(lib_rs.contains("set_manager_activation_policy(app_handle, true)"));
+    assert!(lib_rs.contains("set_manager_activation_policy(&app_handle, false)"));
+    assert!(lib_rs.contains(".icon_as_template(true)"));
+    assert!(lib_rs.contains("tauri::include_image!(\"icons/icon.png\")"));
+    assert!(lib_rs.contains(".show_menu_on_left_click(true)"));
+    assert!(lib_rs.contains(".tooltip(\"Codex++\")"));
+}
+
+// 返回 needle 之前文本最近的 #[cfg(...)] 属性。前提是设置语句与其平台门控
+// 属性之间没有插入其他 #[cfg(（install_tray 内的布局保证了这一点）；
+// 若日后重排语句，请同步调整这里的假设或改用语法解析。
+fn nearest_cfg_before<'a>(source: &'a str, needle: &str) -> &'a str {
+    let at = source.find(needle).expect(needle);
+    let before = &source[..at];
+    let start = before
+        .rfind("#[cfg(")
+        .expect("cfg attribute before the setting");
+    let end = before[start..]
+        .find(']')
+        .map(|offset| start + offset)
+        .expect("cfg attribute end");
+    &before[start..=end]
+}
+
+// issue #2676：Windows 左键单击直接唤起主窗口（菜单只留给右键），
+// 非 Windows 平台保持「点击弹出菜单」的原有行为不变。
+#[test]
+fn windows_tray_left_click_restores_the_window_and_keeps_the_menu_for_right_click() {
+    let lib_rs = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
+        .expect("read manager lib.rs");
+
+    assert_eq!(
+        nearest_cfg_before(&lib_rs, ".show_menu_on_left_click(false)"),
+        "#[cfg(windows)]"
+    );
+    assert_eq!(
+        nearest_cfg_before(&lib_rs, ".show_menu_on_left_click(true)"),
+        "#[cfg(not(windows))]"
+    );
+    // 左键单击唤窗走统一的事件判定，不绕过 show_main_window。
+    assert!(lib_rs.contains("tray_event_shows_main_window(&event)"));
+    // CI 只在 Windows 跑 cargo test，谓词的平台门控靠这里文本守护：
+    // 去掉 cfg!(windows) && 会让非 Windows 平台的左键单击也唤窗（#2676 回归）。
+    assert!(lib_rs.contains("cfg!(windows) && left_click_up"));
+}
+
+#[test]
+fn manager_reopens_hidden_window_when_macos_dock_requests_reopen() {
+    let lib_rs = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
+        .expect("read manager lib.rs");
+
+    assert!(lib_rs.contains("tauri::RunEvent::Reopen"));
+    assert!(lib_rs.contains("show_main_window(app_handle);"));
+}
+
+#[test]
+fn manager_second_instance_activates_existing_macos_bundle() {
+    let lib_rs = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
+        .expect("read manager lib.rs");
+
+    assert!(lib_rs.contains("native_application_bundle_from_executable"));
+    assert!(!lib_rs.contains("codex_plus_core::install::MANAGER_BUNDLE_ID"));
+    assert!(lib_rs.contains("std::process::Command::new(\"/usr/bin/open\")"));
+}
+
 #[test]
 fn manager_queues_codexplusplus_provider_urls_for_confirmation_on_startup() {
-    let main_rs = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
-        .expect("read manager main.rs");
+    // 导入链接的处理抽成了 lib.rs 里的 handle_provider_import_url，启动参数与 macOS 的 Opened 事件共用。
+    let main_rs = [
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
+            .expect("read manager main.rs"),
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
+            .expect("read manager lib.rs"),
+    ]
+    .concat();
 
     assert!(main_rs.contains("codexplusplus://"));
     assert!(main_rs.contains("provider_import::save_pending_provider_import_from_url"));
@@ -81,21 +235,25 @@ fn manager_queues_codexplusplus_provider_urls_for_confirmation_on_startup() {
 }
 
 #[test]
-fn launcher_binary_embeds_codex_icon_resource() {
+fn only_the_gui_binary_is_built_with_the_codex_icon() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let launcher_build = manifest_dir
+    let launcher_manifest = manifest_dir
         .parent()
         .and_then(std::path::Path::parent)
         .unwrap()
-        .join("codex-plus-launcher/build.rs");
-    let build_rs = std::fs::read_to_string(&launcher_build).expect("read launcher build.rs");
-
-    assert!(build_rs.contains("WindowsResource"));
-    assert!(build_rs.contains("icons/icon.ico"));
+        .join("codex-plus-launcher/Cargo.toml");
+    let launcher = std::fs::read_to_string(&launcher_manifest).expect("read runtime manifest");
+    let manager = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap();
+    let config = std::fs::read_to_string(manifest_dir.join("tauri.conf.json")).unwrap();
+    assert!(launcher.contains("autobins = false"));
+    assert!(launcher.contains("build = false"));
+    assert!(!launcher.contains("[[bin]]"));
+    assert!(manager.contains("name = \"codex-plus-plus\""));
+    assert!(config.contains("icons/icon.ico"));
 }
 
 #[test]
-fn windows_binaries_request_administrator_privileges() {
+fn windows_binaries_run_as_invoker_without_administrator_privileges() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let manager_build =
         std::fs::read_to_string(manifest_dir.join("build.rs")).expect("read manager build.rs");
@@ -115,12 +273,25 @@ fn windows_binaries_request_administrator_privileges() {
         .join("scripts/installer/windows/CodexPlusPlus.nsi");
     let windows_installer =
         std::fs::read_to_string(&windows_installer).expect("read windows installer");
+    let windows_integration = manifest_dir
+        .parent()
+        .and_then(std::path::Path::parent)
+        .and_then(std::path::Path::parent)
+        .unwrap()
+        .join("crates/codex-plus-core/src/windows_integration.rs");
+    let windows_integration =
+        std::fs::read_to_string(&windows_integration).expect("read windows_integration.rs");
 
     assert!(manager_build.contains("windows-app-manifest.xml"));
     assert!(launcher_build.contains("windows-app-manifest.xml"));
-    assert!(windows_manifest.contains("requireAdministrator"));
+    // Elevated launcher processes also elevate Codex, so Explorer file drops are blocked by UIPI.
+    assert!(windows_manifest.contains("asInvoker"));
+    assert!(!windows_manifest.contains("requireAdministrator"));
+    assert!(!windows_manifest.contains("highestAvailable"));
     assert!(windows_manifest.contains("Microsoft.Windows.Common-Controls"));
-    assert!(windows_installer.contains("RequestExecutionLevel admin"));
+    assert!(windows_installer.contains("RequestExecutionLevel user"));
+    assert!(!windows_installer.contains("RequestExecutionLevel admin"));
+    assert!(!windows_integration.contains("SLDF_RUNAS_USER"));
 }
 
 #[test]
@@ -141,18 +312,25 @@ fn windows_entrypoints_register_codexplusplus_url_protocol() {
 }
 
 #[test]
-fn manager_launch_button_spawns_silent_launcher_binary() {
+fn manager_launch_button_uses_the_embedded_runtime() {
     let commands_rs =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/commands.rs"))
             .expect("read manager commands.rs");
 
-    assert!(commands_rs.contains("SILENT_BINARY"));
-    assert!(commands_rs.contains("std::process::Command::new"));
-    assert!(!commands_rs.contains("launch_and_inject_with_hooks(options"));
+    let body = commands_rs
+        .split("fn start_embedded_launcher(")
+        .nth(1)
+        .unwrap()
+        .split("pub fn start_weixin_connect_from_saved_settings")
+        .next()
+        .unwrap();
+    assert!(body.contains("codex_plus_launcher::start"));
+    assert!(!body.contains("spawn_companion"));
+    assert!(!body.contains("Command::new"));
 }
 
 #[test]
-fn macos_packager_hides_silent_launcher_but_not_manager() {
+fn macos_packager_builds_one_visible_native_gui_with_legacy_update_shim() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let packager = manifest_dir
         .parent()
@@ -167,15 +345,22 @@ fn macos_packager_hides_silent_launcher_but_not_manager() {
     assert!(script.contains("BINARY_DIR=\"${BINARY_DIR:-$ROOT/target/release}\""));
     assert!(script.contains("CodexPlusPlus-${VERSION}-macos-${ARCH}.dmg"));
     assert!(script.contains(
-        "create_app \"Codex++\" \"CodexPlusPlus\" \"$BINARY_DIR/codex-plus-plus\" \"com.bigpizzav3.codexplusplus\" \"true\""
+        "create_app \"Codex++\" \"CodexPlusPlus\" \"$BINARY_DIR/codex-plus-plus\" \"com.bigpizzav3.codexplusplus\" \"false\""
     ));
     assert!(script.contains(
-        "create_app \"Codex++ 管理工具\" \"CodexPlusPlusManager\" \"$BINARY_DIR/codex-plus-plus-manager\" \"com.bigpizzav3.codexplusplus.manager\" \"false\""
+        "create_app \"Codex++ 管理工具\" \"CodexPlusPlusManager\" \"$BINARY_DIR/codex-plus-legacy-shim\" \"com.bigpizzav3.codexplusplus.manager\" \"true\""
     ));
+    assert!(script.contains("printf '%s\\n' \"Codex++ 管理工具.app\" > \"$STAGE/.hidden\""));
+    assert!(script.contains("chflags hidden \"$STAGE/Codex++ 管理工具.app\""));
+    assert!(script.contains("-format UDZO"));
+    assert!(!script.contains("dmg-background"));
+    assert!(!script.contains(".background"));
+    assert!(!script.contains("osascript"));
+    assert!(script.contains("<key>CodexPlusUnifiedApp</key>"));
 }
 
 #[test]
-fn github_release_workflow_builds_separate_macos_x64_and_arm64_dmgs() {
+fn github_release_workflow_builds_one_universal_macos_dmg() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let workflow = manifest_dir
         .parent()
@@ -185,12 +370,18 @@ fn github_release_workflow_builds_separate_macos_x64_and_arm64_dmgs() {
         .join(".github/workflows/release-assets.yml");
     let workflow = std::fs::read_to_string(&workflow).expect("read release assets workflow");
 
-    assert!(workflow.contains("macos-15-intel"));
-    assert!(workflow.contains("x86_64-apple-darwin"));
-    assert!(workflow.contains("macos-14"));
-    assert!(workflow.contains("aarch64-apple-darwin"));
-    assert!(workflow.contains("package-dmg.sh \"$VERSION\" \"${{ matrix.arch }}\""));
-    assert!(workflow.contains("target/${{ matrix.target }}/release"));
+    // 两个 target 分别编译并上传，再由通用包 job 合并。
+    assert!(workflow.contains("target: [x86_64-apple-darwin, aarch64-apple-darwin]"));
+    assert!(workflow.contains("name: macos-bin-${{ matrix.target }}"));
+    assert!(workflow.contains("needs: [prepare, macos-build]"));
+    assert!(workflow.contains("name: macos-bin-x86_64-apple-darwin"));
+    assert!(workflow.contains("name: macos-bin-aarch64-apple-darwin"));
+    assert!(workflow.contains("UNIVERSAL_SKIP_BUILD: \"1\""));
+    assert!(workflow.contains("build-universal.sh \"$VERSION\""));
+
+    // 发布产物仍是单个通用包，不应恢复分架构安装包。
+    assert!(!workflow.contains("matrix.arch"));
+    assert!(!workflow.contains("macos-15-intel"));
 }
 
 #[test]
@@ -212,22 +403,32 @@ fn github_release_workflow_uploads_static_latest_json() {
 #[test]
 fn relay_settings_keeps_profile_config_and_auth_files_isolated() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app_tsx = manifest_dir.parent().unwrap().join("src/App.tsx");
-    let app_tsx = std::fs::read_to_string(&app_tsx).expect("read manager App.tsx");
+    let app_tsx = read_manager_app_source(manifest_dir);
+    // 供应商编辑纯函数已从 App.tsx 抽到 relay-profile-editing.ts（管理器与 Codex 供应商页共用）。
+    let editing_ts = manifest_dir.parent().unwrap().join("src/relay-profile-editing.ts");
+    let editing_ts = std::fs::read_to_string(&editing_ts).expect("read relay-profile-editing.ts");
     let commands_rs = manifest_dir.join("src/commands.rs");
     let commands_rs = std::fs::read_to_string(&commands_rs).expect("read manager commands.rs");
 
     assert!(app_tsx.contains("snapshotActiveRelayFilesBeforeSwitch"));
     assert!(app_tsx.contains("backfill_relay_profile_from_live"));
     assert!(app_tsx.contains("relayProfileSwitchValidation(selectedBeforeSave, switchSettings)"));
-    assert!(app_tsx.contains("缺少独立 config.toml"));
+    assert!(editing_ts.contains("缺少独立 config.toml"));
     assert!(app_tsx.contains("const command = relayProfileSwitchCommand(selectedAfterSave)"));
     assert!(app_tsx.contains("function relayProfileSwitchCommand"));
     assert!(app_tsx.contains("return \"apply_pure_api_injection\""));
     assert!(app_tsx.contains("return \"apply_relay_injection\""));
-    assert!(app_tsx.contains("const createNewAggregateProfile = () =>"));
-    assert!(app_tsx.contains("onClick={createNewAggregateProfile}"));
-    assert!(app_tsx.contains("已打开聚合供应商详情"));
+    assert!(app_tsx.contains("const createNewAggregateProfile = (mode: AggregateMode)"));
+    assert!(app_tsx.contains("onClick={() => createNewAggregateProfile("));
+    assert!(app_tsx.contains("再创建聚合供应商"));
+    assert!(editing_ts.contains(
+        "buildRelayConfigToml(profile, { includeBearerToken: !profile.noAuth, requiresOpenAiAuth: false })"
+    ));
+    assert!(
+        editing_ts.contains(
+            "`requires_openai_auth = ${options.requiresOpenAiAuth ? \"true\" : \"false\"}`"
+        )
+    );
     assert!(!commands_rs.contains("缺少独立 auth.json"));
     assert!(commands_rs.contains("backfill_relay_profile_from_live"));
     assert!(commands_rs.contains("apply_relay_profile_to_home_with_switch_rules"));
@@ -236,73 +437,65 @@ fn relay_settings_keeps_profile_config_and_auth_files_isolated() {
 #[test]
 fn relay_context_management_is_global_not_supplier_scoped() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app_tsx = manifest_dir.parent().unwrap().join("src/App.tsx");
-    let app_tsx = std::fs::read_to_string(&app_tsx).expect("read manager App.tsx");
-    let styles = manifest_dir.parent().unwrap().join("src/styles.css");
-    let styles = std::fs::read_to_string(&styles).expect("read manager styles.css");
+    let app_tsx = read_manager_app_source(manifest_dir);
+    let commands_rs = manifest_dir.join("src/commands.rs");
+    let commands_rs = std::fs::read_to_string(&commands_rs).expect("read manager commands.rs");
 
-    assert!(app_tsx.contains("作为全局配置独立管理"));
-    assert!(
-        app_tsx.contains("label: t(\"工具与插件\")") || app_tsx.contains("label: \"工具与插件\"")
-    );
-    assert!(
-        app_tsx.contains("title={t(\"Codex 工具与插件\")}")
-            || app_tsx.contains("title=\"Codex 工具与插件\"")
-    );
+    // MCP 页（ManagementPages.tsx 的 McpPage）是全局配置，不挂在供应商下面。
+    assert!(app_tsx.contains("label: \"MCP\"") || app_tsx.contains("label: t(\"MCP\")"));
     assert!(!app_tsx.contains("label: \"上下文配置\""));
     assert!(!app_tsx.contains("title=\"上下文配置\""));
     assert!(!app_tsx.contains("<strong>Codex 上下文</strong>"));
     assert!(app_tsx.contains("id: \"context\""));
-    assert!(app_tsx.contains("function ContextScreen"));
     assert!(app_tsx.contains("route === \"context\""));
-    assert!(app_tsx.contains("if (next === \"context\")"));
-    assert!(app_tsx.contains("selectedContextConfigToml(entries)"));
-    assert!(app_tsx.contains("toggleContextEntryEnabled"));
-    assert!(app_tsx.contains("relayFiles={relayFiles}"));
+    assert!(app_tsx.contains("case \"context\":"));
     assert!(app_tsx.contains("read_live_context_entries"));
-    assert!(app_tsx.contains("sync_live_context_entries"));
     assert!(app_tsx.contains("refreshLiveContextEntries"));
+    // 保存 / 启停 / 删除都走 apply_context_entry：后端在同一次调用里改公共配置、保存设置、同步 live 配置。
+    assert!(app_tsx.contains("\"apply_context_entry\""));
+    assert!(commands_rs.contains("fn apply_context_entry_blocking("));
+    assert!(commands_rs.contains("let synced = sync_live_context_entries_blocking(ContextSettingsRequest {"));
+    // JSON 导入仍是导入后再同步 live 配置。
     assert!(app_tsx.contains("syncLiveContextEntries(next, true)"));
-    assert!(app_tsx.contains("const syncContextEntries = async (next: BackendSettings) =>"));
-    assert_eq!(app_tsx.matches("await syncContextEntries(next)").count(), 3);
-    assert!(app_tsx.contains("if (!(await syncContextEntries(next))) return;"));
     assert!(app_tsx.contains("function contextEntriesWithLiveEntries"));
     assert!(app_tsx.contains("liveByKind"));
     assert!(app_tsx.contains("mergeLiveContextEntries"));
     assert!(app_tsx.contains("withLiveEntryState"));
-    assert!(app_tsx.contains("contextEnabledSwitch"));
-    assert!(!app_tsx.contains("entry.enabled ? \"已启用\" : \"已禁用\""));
-    assert!(!app_tsx.contains("空配置体"));
-    assert!(app_tsx.contains("relay-context-delete"));
+    // live 里没有该条目时必须保留它自身的启停意图，不能强制 false——否则供应商
+    // 关掉「应用通用配置」或条目刚新增时，面板会把所有 MCP 显示成已停用（#1928）。
+    // 后端 context_entry_enabled 的默认同样是「没有 enabled 键即启用」。
+    assert!(!app_tsx.contains("live.enabled } : { ...entry, enabled: false }"));
     assert!(!app_tsx.contains("切换供应商时只合并勾选项"));
     assert!(!app_tsx.contains("未勾选的条目不会写入"));
-    assert!(!app_tsx.contains("className=\"context-switch\""));
-    assert!(!styles.contains(".context-switch {"));
-    assert!(styles.contains(".context-enabled-switch"));
-    assert!(styles.contains(".context-switch-track"));
-    assert!(styles.contains(".context-switch-thumb"));
-    assert!(!styles.contains(".relay-context-row code"));
-    assert!(styles.contains(".relay-context-delete"));
 }
 
 #[test]
 fn manager_window_and_relay_detail_header_stay_usable() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app_tsx = manifest_dir.parent().unwrap().join("src/App.tsx");
-    let app_tsx = std::fs::read_to_string(&app_tsx).expect("read manager App.tsx");
-    let styles = manifest_dir.parent().unwrap().join("src/styles.css");
-    let styles = std::fs::read_to_string(&styles).expect("read manager styles.css");
+    let app_tsx = read_manager_app_source(manifest_dir);
     let lib_rs =
         std::fs::read_to_string(manifest_dir.join("src/lib.rs")).expect("read manager lib.rs");
     let tauri_conf =
         std::fs::read_to_string(manifest_dir.join("tauri.conf.json")).expect("read tauri config");
 
-    assert!(app_tsx.contains("relay-detail-sticky"));
+    // 供应商详情的头部要始终可见、正文自己滚动。
+    //
+    // 详情从整页改成了弹窗（.pf-modal.relay-edit-modal）：外框纵向 flex、overflow: hidden，
+    // 头部 .pf-head 在正文外面不跟着滚，正文 .pf-body 自己 overflow-y: auto。
+    // 断言真正保证该行为的结构与属性，而不是某一版的类名。
+    let dialog_css = std::fs::read_to_string(manifest_dir.parent().unwrap().join("src/ProviderFormDialog.css"))
+        .expect("read ProviderFormDialog.css");
+    assert!(app_tsx.contains("className=\"pf-modal relay-edit-modal\""));
+    assert!(app_tsx.contains("<header className=\"pf-head\">"));
     assert!(!app_tsx.contains("CardHead title=\"供应商详情\""));
-    assert!(styles.contains(".relay-detail-sticky"));
-    assert!(styles.contains("position: sticky"));
-    assert!(styles.contains("top: 0"));
-    assert!(styles.contains("margin: 0"));
+    let rule = |selector: &str| {
+        let start = dialog_css.find(&format!("{selector} {{")).unwrap_or_else(|| panic!("{selector} rule"));
+        let end = start + dialog_css[start..].find('}').expect("rule end");
+        dialog_css[start..end].to_string()
+    };
+    let modal = rule(".pf-modal");
+    assert!(modal.contains("flex-direction: column") && modal.contains("overflow: hidden"), "{modal}");
+    assert!(rule(".pf-body").contains("overflow-y: auto"));
     assert!(lib_rs.contains(".inner_size(1180.0, 820.0)"));
     assert!(lib_rs.contains(".min_inner_size(960.0, 720.0)"));
     assert!(tauri_conf.contains("\"width\": 1180"));
@@ -314,8 +507,7 @@ fn manager_window_and_relay_detail_header_stay_usable() {
 #[test]
 fn relay_preview_deduplicates_root_keys_when_merging_common_config() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app_tsx = manifest_dir.parent().unwrap().join("src/App.tsx");
-    let app_tsx = std::fs::read_to_string(&app_tsx).expect("read manager App.tsx");
+    let app_tsx = read_manager_app_source(manifest_dir);
 
     assert!(app_tsx.contains("dedupeTomlRootLines"));
     assert!(app_tsx.contains("rootSeen.add(key)"));
@@ -323,22 +515,9 @@ fn relay_preview_deduplicates_root_keys_when_merging_common_config() {
 }
 
 #[test]
-fn provider_presets_include_runapi() {
-    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let presets = manifest_dir.parent().unwrap().join("src/presets.ts");
-    let presets = std::fs::read_to_string(&presets).expect("read manager presets.ts");
-
-    assert!(presets.contains("id: \"runapi\""));
-    assert!(presets.contains("name: \"RunAPI\""));
-    assert!(presets.contains("category: \"aggregator\""));
-    assert!(presets.contains("baseUrl: \"https://runapi.co/v1\""));
-}
-
-#[test]
 fn manager_no_longer_exposes_mobile_control() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app_tsx = manifest_dir.parent().unwrap().join("src/App.tsx");
-    let app_tsx = std::fs::read_to_string(&app_tsx).expect("read manager App.tsx");
+    let app_tsx = read_manager_app_source(manifest_dir);
 
     assert!(!app_tsx.contains("mobileControl"));
     assert!(!app_tsx.contains("手机控制"));
@@ -349,8 +528,7 @@ fn manager_no_longer_exposes_mobile_control() {
 #[test]
 fn manager_ui_no_longer_exposes_command_wrapper_or_startup_marketplace_prompt() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app_tsx = manifest_dir.parent().unwrap().join("src/App.tsx");
-    let app_tsx = std::fs::read_to_string(&app_tsx).expect("read manager App.tsx");
+    let app_tsx = read_manager_app_source(manifest_dir);
 
     assert!(!app_tsx.contains("启用 Codex 命令包装器"));
     assert!(!app_tsx.contains("修复后端"));
@@ -361,14 +539,47 @@ fn manager_ui_no_longer_exposes_command_wrapper_or_startup_marketplace_prompt() 
 #[test]
 fn manager_update_install_keeps_visible_progress_bar() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app_tsx = manifest_dir.parent().unwrap().join("src/App.tsx");
-    let app_tsx = std::fs::read_to_string(&app_tsx).expect("read manager App.tsx");
+    let app_tsx = read_manager_app_source(manifest_dir);
 
-    assert!(app_tsx.contains("下载并运行安装包"));
+    // 有可用更新时后台先下好安装包：按钮按是否下好写「安装 / 下载并安装」，弹窗里写「立即安装 / 立即更新」。
+    assert!(app_tsx.contains("t(\"下载并安装\")"));
+    assert!(app_tsx.contains("t(\"立即安装\")"));
     assert!(app_tsx.contains("updateInstallProgress"));
     assert!(app_tsx.contains("安装包更新进度"));
     assert!(app_tsx.contains("completedTitle={t(\"上次更新结果\")}"));
     assert!(app_tsx.contains("progress={updateInstallProgress}"));
-    assert!(app_tsx.contains("current.percent + 0.2"));
-    assert!(app_tsx.contains("下载或启动耗时较长"));
+    assert!(app_tsx.contains("listen<UpdateProgressEvent>(\"update-progress\""));
+    assert!(app_tsx.contains("data-indeterminate"));
+    assert!(app_tsx.contains("正在写入安装包并准备安装"));
+    assert!(app_tsx.contains("正在启动安装器"));
+    assert!(!app_tsx.contains("current.percent + 0.2"));
+    assert!(!app_tsx.contains("下载或启动耗时较长"));
+}
+
+/// 管理器主界面按页面拆成了多个文件，清单登记在 `src/app-source.test-helper.ts` 的 `APP_SOURCE_FILES`
+/// （前端源码测试共用这一份）；这里按清单读出来拼在一起，断言不用关心代码落在哪个文件。
+fn read_manager_app_source(manifest_dir: &std::path::Path) -> String {
+    let src = manifest_dir.parent().unwrap().join("src");
+    let helper = std::fs::read_to_string(src.join("app-source.test-helper.ts"))
+        .expect("read app-source.test-helper.ts");
+    let list = helper
+        .split_once("APP_SOURCE_FILES = [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(list, _)| list)
+        .expect("APP_SOURCE_FILES list");
+    let files: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    assert!(files.contains(&"App.tsx"), "APP_SOURCE_FILES should list App.tsx");
+    files
+        .iter()
+        .map(|name| {
+            std::fs::read_to_string(src.join(name)).unwrap_or_else(|_| panic!("read manager {name}"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 测试不许碰用户的真实目录：main 之前进家目录沙箱（见 `codex_plus_core::test_sandbox`）。
+#[ctor::ctor]
+fn enter_test_sandbox() {
+    codex_plus_core::test_sandbox::enter();
 }

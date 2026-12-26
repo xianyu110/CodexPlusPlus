@@ -1,0 +1,696 @@
+/* 网关总览：三列拓扑（Agent → Codex++ → 供应商池）+ 路由动态 + 今日用量。颜色全部取外壳的设计令牌。 */
+
+.hub-page {
+  display: grid;
+  gap: 16px;
+}
+
+.hub-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  font: inherit;
+  font-size: var(--fs-small);
+  cursor: pointer;
+}
+
+.hub-link:hover {
+  background: hsl(var(--accent));
+  color: hsl(var(--foreground));
+}
+
+.hub-empty {
+  margin: 0;
+  padding: 10px 16px 18px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+/* ── 拓扑 ── */
+
+.hub-topology {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(200px, 270px) minmax(220px, 1fr) minmax(200px, 290px);
+  gap: 0 clamp(36px, 6vw, 80px);
+  align-items: center;
+  padding: 20px 22px;
+}
+
+.hub-topology > :not(svg) {
+  position: relative;
+  z-index: 1;
+}
+
+.hub-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.hub-links path {
+  fill: none;
+  stroke: hsl(var(--border));
+  stroke-linecap: round;
+}
+
+.hub-links path[data-tone="live"] {
+  stroke: hsl(var(--brand-accent) / 0.6);
+}
+
+.hub-links path[data-tone="warn"] {
+  stroke: hsl(var(--status-warning) / 0.7);
+  stroke-dasharray: 4 5;
+}
+
+.hub-links path[data-tone="direct"],
+.hub-links path[data-tone="off"] {
+  stroke-dasharray: 3 5;
+}
+
+.hub-links path[data-tone="off"] {
+  opacity: 0.55;
+}
+
+.hub-links circle {
+  fill: hsl(var(--brand-accent));
+}
+
+/* 只有真实进行中的请求才亮起；等待时去程，收到输出后反向回流。 */
+.hub-links path[data-busy="true"] {
+  stroke: hsl(var(--brand-accent) / 0.28);
+  stroke-dasharray: none;
+}
+
+/* 连线两端的小圆点；有请求在进行时变成强调色。 */
+.hub-links .hub-port {
+  fill: hsl(var(--muted-foreground) / 0.55);
+  stroke: hsl(var(--card));
+  stroke-width: 1.5;
+}
+
+.hub-links .hub-port[data-busy="true"] {
+  fill: hsl(var(--brand-accent));
+}
+
+/* 单一强调色表示流量，拖尾形状表示方向；成功/失败只留在请求列表。 */
+.hub-links .hub-stream-dot {
+  fill: hsl(var(--brand-accent));
+  filter: drop-shadow(0 0 2px hsl(var(--brand-accent) / 0.45));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-streams { display: none; }
+}
+
+.hub-col {
+  display: grid;
+  gap: 8px;
+  align-content: center;
+  min-width: 0;
+}
+
+.hub-col-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 2px 2px;
+  color: hsl(var(--muted-foreground) / 0.75);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.hub-node {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius-md);
+  background: hsl(var(--surface-raised));
+  color: hsl(var(--foreground));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hub-node:hover {
+  border-color: hsl(var(--input));
+}
+
+.hub-node[data-off="true"] {
+  opacity: 0.6;
+}
+
+.hub-node-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: var(--radius-md);
+  background: hsl(var(--muted));
+}
+
+.hub-agent-glyph {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  background: currentColor;
+  -webkit-mask: var(--hub-icon) center / contain no-repeat;
+  mask: var(--hub-icon) center / contain no-repeat;
+}
+
+/* 彩色图标（<img>）与首字母：沿用各处 .hub-agent-glyph 的尺寸，不要遮罩和底色。 */
+.hub-agent-glyph.hub-agent-glyph-plain {
+  background: none;
+  -webkit-mask: none;
+  mask: none;
+  object-fit: contain;
+}
+
+.hub-agent-glyph.gw-agent-letter {
+  display: inline-grid;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.hub-node-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.hub-provider-readings {
+  display: block;
+  min-width: 0;
+  margin-top: 2px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  line-height: 1.35;
+}
+
+.hub-provider-readings > span:first-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-provider-readings .gw-provider-reading-line {
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: var(--fs-micro);
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.hub-provider-readings .gw-provider-reading-line > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hub-node-text strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.hub-node-text small {
+  display: block;
+  overflow: hidden;
+  color: hsl(var(--muted-foreground));
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-node-text small[data-state="busy"],
+.hub-node-text small[data-state="answered"] {
+  color: hsl(var(--status-success));
+}
+
+.hub-node-text small[data-state="cooling"] {
+  color: hsl(var(--status-warning));
+}
+
+.hub-node-num {
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+
+.hub-node-ghost {
+  justify-content: center;
+  border-style: dashed;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+}
+
+.hub-node-ghost:hover {
+  color: hsl(var(--foreground));
+}
+
+.hub-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: hsl(var(--muted-foreground) / 0.6);
+}
+
+.hub-dot[data-tone="ok"] {
+  background: hsl(var(--status-success));
+  box-shadow: 0 0 0 3px hsl(var(--status-success) / 0.18);
+}
+
+.hub-dot[data-tone="warn"] {
+  background: hsl(var(--status-warning));
+}
+
+.hub-dot[data-tone="direct"] {
+  background: hsl(var(--brand-accent));
+}
+
+.hub-core {
+  justify-self: center;
+  width: 100%;
+  max-width: 340px;
+  padding: 18px;
+  border: 1px solid hsl(var(--brand-accent) / 0.35);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(120% 100% at 50% 0%, hsl(var(--brand-accent) / 0.16), transparent 60%),
+    hsl(var(--surface-raised));
+  box-shadow: 0 0 0 6px hsl(var(--brand-accent) / 0.05), var(--shadow-lg);
+  text-align: center;
+}
+
+.hub-core[data-running="false"] {
+  border-color: hsl(var(--border));
+  box-shadow: var(--shadow-sm);
+}
+
+.hub-core img {
+  display: block;
+  margin: 0 auto;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-lg);
+}
+
+.hub-core > strong {
+  display: block;
+  margin-top: 8px;
+  font-size: var(--fs-title);
+}
+
+.hub-addr {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: hsl(var(--muted-foreground));
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+}
+
+.hub-caps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.hub-caps span {
+  padding: 0 7px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius-sm);
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+}
+
+.hub-core dl {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid hsl(var(--border));
+}
+
+.hub-core dt {
+  color: hsl(var(--muted-foreground) / 0.8);
+  font-size: var(--fs-micro);
+}
+
+.hub-core dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-title);
+  font-weight: 600;
+}
+
+.hub-core dd[data-tone="warn"] {
+  color: hsl(var(--status-warning));
+}
+
+.hub-core dd[data-tone="err"] {
+  color: hsl(var(--status-error));
+}
+
+.hub-core dd[data-tone="ok"] {
+  color: hsl(var(--status-success));
+}
+
+/* ── 下方两栏 ── */
+
+/* 总览「最近请求」：真实请求列表，行内容的样式在 RequestFlow.css。 */
+.hub-flow-list {
+  max-height: 440px;
+  margin: 0;
+  overflow-y: auto;
+  padding: 0 0 6px;
+  list-style: none;
+}
+
+.hub-flow-list > li {
+  border-top: 1px solid hsl(var(--border));
+}
+
+.hub-flow-list > li:first-child {
+  border-top: 0;
+}
+
+.shell .hub-flow-toggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px;
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shell .hub-flow-toggle:disabled {
+  cursor: default;
+}
+
+.shell .hub-flow-toggle:not(:disabled):hover {
+  background: hsl(var(--muted) / 0.4);
+}
+
+.shell .hub-feed-chevron {
+  margin-top: 2px;
+  color: hsl(var(--muted-foreground) / 0.7);
+  transition: transform 0.15s ease;
+}
+
+.shell .hub-flow-toggle:disabled .hub-feed-chevron {
+  visibility: hidden;
+}
+
+.shell .hub-flow-list > li[data-open="true"] .hub-feed-chevron {
+  transform: rotate(180deg);
+}
+
+/* 展开后的路由经过：一行一步，圆点颜色表示这一步的结果。 */
+.shell .hub-feed-trace {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 16px 12px 44px;
+  list-style: none;
+}
+
+.shell .hub-feed-trace li {
+  position: relative;
+  padding-left: 16px;
+  color: hsl(var(--foreground));
+  font-size: var(--fs-body);
+  line-height: 1.55;
+}
+
+.shell .hub-feed-trace li::before {
+  position: absolute;
+  top: 0.55em;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: hsl(var(--foreground));
+  content: "";
+}
+
+.shell .hub-feed-trace li[data-tone="muted"] {
+  color: hsl(var(--muted-foreground));
+}
+
+.shell .hub-feed-trace li[data-tone="muted"]::before {
+  background: hsl(var(--muted-foreground) / 0.6);
+}
+
+.shell .hub-feed-trace li[data-tone="ok"]::before {
+  background: hsl(var(--status-success));
+}
+
+.shell .hub-feed-trace li[data-tone="fail"]::before {
+  background: hsl(var(--status-error));
+}
+
+@keyframes hub-node-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px hsl(var(--brand-accent) / 0.35), 0 0 0 4px hsl(var(--brand-accent) / 0.08);
+  }
+
+  50% {
+    box-shadow: 0 0 0 1px hsl(var(--brand-accent) / 0.6), 0 0 0 6px hsl(var(--brand-accent) / 0.16);
+  }
+}
+
+@media (max-width: 1080px) {
+  .hub-topology {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .hub-core {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    max-width: none;
+  }
+
+  .hub-links {
+    display: none;
+  }
+
+  /* 窄屏隐藏连线后，用节点自身的高亮边框与柔和脉冲标示正在进行请求的 Agent / 供应商。 */
+  .hub-node[data-busy="true"] {
+    border-color: hsl(var(--brand-accent) / 0.65);
+    background: hsl(var(--brand-accent) / 0.08);
+    animation: hub-node-pulse 1.8s ease-in-out infinite;
+  }
+
+  .hub-core[data-busy="true"] {
+    border-color: hsl(var(--brand-accent) / 0.6);
+  }
+}
+
+@media (max-width: 1080px) and (prefers-reduced-motion: reduce) {
+  .hub-node[data-busy="true"] {
+    animation: none;
+    box-shadow: 0 0 0 2px hsl(var(--brand-accent) / 0.25);
+  }
+}
+
+/* 供应商池空着、直连模式里有供应商时的导入入口：比「添加供应商」醒目一点。 */
+.shell .hub-node-import {
+  border-color: hsl(var(--primary) / 0.45);
+  color: hsl(var(--primary));
+}
+
+/* ── 网关总览的紧凑拓扑：节点一行一个、中枢缩小，同一屏能放下更多 Agent 和供应商。
+   只作用于总览（className 传入），Computer Use 页的拓扑保持原样。 ── */
+
+.hub-topology.hub-topology-compact {
+  grid-template-columns: minmax(180px, 1fr) minmax(190px, 230px) minmax(180px, 1fr);
+  gap: 0 clamp(28px, 4vw, 56px);
+  padding: 12px 14px;
+}
+
+.hub-topology-compact .hub-col {
+  gap: 4px;
+}
+
+.hub-topology-compact .hub-col-head {
+  padding: 0 4px 2px;
+  font-size: var(--fs-micro);
+}
+
+.hub-topology-compact .hub-node {
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 10px 4px 8px;
+  border-radius: var(--radius-md);
+}
+
+.hub-topology-compact .hub-node-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+}
+
+.hub-topology-compact .hub-node-icon .hub-agent-glyph {
+  width: 14px;
+  height: 14px;
+}
+
+/* 名字和副信息同排：名字优先，副信息（模型 / Key 数）跟在后面，放不下就省略。 */
+.hub-topology-compact .hub-node-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hub-topology-compact .hub-node-text strong {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 5px;
+  font-size: var(--fs-body);
+}
+
+.hub-topology-compact .hub-node-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-topology-compact .hub-node-text small {
+  flex: 1 1 0;
+  min-width: 24px;
+  font-size: var(--fs-micro);
+}
+
+/* 供应商行的副信息是状态（正在回答… / 冷却中 / Key 数），和名字同排时两边都被挤成几个字（#3300）：
+   改成名字一行、状态一行。 */
+.hub-topology-compact [data-node^="provider:"] .hub-node-text {
+  display: grid;
+  gap: 1px;
+}
+
+.hub-topology-compact [data-node^="provider:"] .hub-node-text small {
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.hub-topology-compact .hub-node-num {
+  flex: none;
+  font-size: var(--fs-small);
+}
+
+.hub-topology-compact .hub-node-ghost {
+  min-height: 28px;
+  padding: 2px 8px;
+  gap: 4px;
+  font-size: var(--fs-small);
+}
+
+.hub-topology-compact .hub-node-ghost svg {
+  width: 13px;
+  height: 13px;
+}
+
+.hub-topology-compact .hub-empty {
+  padding: 4px 4px 6px;
+}
+
+.hub-topology-compact .hub-core {
+  max-width: 230px;
+  padding: 12px 12px 10px;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 4px hsl(var(--brand-accent) / 0.05), var(--shadow-sm);
+}
+
+.hub-topology-compact .hub-core-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: left;
+}
+
+.hub-topology-compact .hub-core-head img {
+  margin: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+}
+
+.hub-topology-compact .hub-core-head strong {
+  display: block;
+  font-size: var(--fs-body);
+  line-height: 1.25;
+}
+
+.hub-topology-compact .hub-addr {
+  font-size: var(--fs-micro);
+}
+
+.hub-topology-compact .hub-caps {
+  display: block;
+  margin: 8px 0 0;
+  color: hsl(var(--muted-foreground) / 0.85);
+  font-size: var(--fs-micro);
+  line-height: 1.45;
+}
+
+.hub-topology-compact .hub-core dl {
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+.hub-topology-compact .hub-core dt {
+  font-size: var(--fs-nano);
+}
+
+.hub-topology-compact .hub-core dd {
+  font-size: var(--fs-body);
+}
+
+@media (max-width: 1080px) {
+  .hub-topology,
+  .hub-topology.hub-topology-compact {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px 16px;
+    align-items: start;
+  }
+
+  .hub-topology .hub-col {
+    align-content: start;
+  }
+
+  .hub-topology-compact .hub-core {
+    max-width: none;
+  }
+}

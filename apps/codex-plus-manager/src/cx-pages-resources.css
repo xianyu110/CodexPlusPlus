@@ -1,0 +1,1030 @@
+/* 页面重排 · resources 组（cx-layout 骨架之外的页面专属样式）。前缀统一 `:root .shell`。 */
+
+@import "./extension-cards.css";
+
+:root .shell .user-scripts-page {
+  gap: 20px;
+}
+
+:root .shell .ext-market-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+:root .shell .ext-market-head .cx-filters {
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+
+:root .shell .ext-market-head .cx-filters-trailing {
+  flex: none;
+  width: min(440px, 100%);
+}
+
+:root .shell .ext-market-head .cx-toolbar {
+  width: 100%;
+  gap: 8px;
+}
+
+:root .shell .ext-market-head .cx-search {
+  min-width: 160px;
+  flex: 1 1 200px;
+}
+
+/* 顶部一句理念 + 右侧宿主切换，与 Codex 插件页说明行一致。 */
+:root .shell .ext-hero {
+  display: flex;
+  min-height: 22px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+:root .shell .ext-hero-lead {
+  min-width: 0;
+  margin: 0;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  line-height: 1.5;
+  cursor: default;
+}
+
+:root .shell .ext-host-switch {
+  flex: none;
+  gap: 4px;
+}
+
+:root .shell .ext-host-switch button {
+  height: 28px;
+  gap: 6px;
+  padding: 0 11px;
+  font-size: var(--fs-body);
+}
+
+:root .shell .ext-host-switch svg,
+:root .shell .ext-host-switch img {
+  width: 13px;
+  height: 13px;
+}
+
+/* 「对话造拓展」接入后：绿勾提示。 */
+:root .shell .ext-creator[aria-pressed="true"] svg {
+  color: hsl(var(--status-success));
+}
+
+:root .shell .user-scripts-page .script-market-sort {
+  min-width: 104px;
+}
+
+/* 分节容器：对齐 .plugin-market-shelf */
+:root .shell .ext-market-shelves {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+:root .shell .ext-market-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:root .shell .ext-market-shelf-head,
+:root .shell .ext-market-shelf > .cx-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 24px;
+}
+
+:root .shell .ext-market-shelf-head h2,
+:root .shell .ext-market-shelf > .cx-section-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding-inline: 4px;
+  color: hsl(var(--foreground) / 0.92);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  line-height: 24px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:root .shell .ext-market-shelf-count,
+:root .shell .ext-market-shelf > .cx-section-head .cx-section-count {
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  font-weight: 400;
+}
+
+:root .shell .ext-market-shelf-aside {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+:root .shell .ext-market-row-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+:root .shell .ext-market-row-wrap[data-expanded="true"] {
+  grid-column: 1 / -1;
+}
+
+:root .shell .ext-market-row-wrap[data-expanded="true"] .ext-cover-stage {
+  aspect-ratio: auto;
+  height: 112px;
+}
+
+:root .shell .ext-detail-dialog .ext-market-icon,
+:root .shell .ext-detail-dialog .ext-market-icon img.ext-row-avatar {
+  width: 40px;
+  height: 40px;
+}
+
+:root .shell .ext-market-row-wrap > .ext-market-row {
+  flex: 1;
+}
+
+:root .shell .ext-market-icon {
+  position: relative;
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: 1px solid hsl(var(--border) / 0.7);
+  background: hsl(var(--secondary));
+  color: hsl(var(--muted-foreground));
+}
+
+:root .shell .ext-detail-heading-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:root .shell .ext-detail-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(820px, calc(100vw - 48px));
+  height: min(720px, calc(100vh - 60px));
+  max-height: none;
+  padding: 22px 24px 18px;
+  overflow: hidden;
+  font-family: "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  letter-spacing: 0;
+}
+
+:root .shell .ext-detail-dialog .plugin-market-detail-title {
+  overflow-wrap: anywhere;
+  max-height: 13vh;
+  overflow-y: auto;
+}
+
+:root .shell .ext-detail-dialog .plugin-market-detail-description {
+  margin-bottom: 14px;
+  max-height: 12vh;
+  overflow: auto;
+  flex: none;
+}
+
+:root .shell .ext-detail-tabs {
+  display: flex;
+  gap: 20px;
+  overflow-x: auto;
+  flex: none;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+:root .shell .ext-detail-tabs button {
+  padding: 8px 2px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: hsl(var(--muted-foreground));
+  font: 500 13px/20px "Segoe UI", system-ui, sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+:root .shell .ext-detail-tabs button:hover,
+:root .shell .ext-detail-tabs button[aria-selected="true"] {
+  color: hsl(var(--foreground));
+}
+
+:root .shell .ext-detail-tabs button[aria-selected="true"] {
+  border-bottom-color: hsl(var(--primary));
+}
+
+:root .shell .ext-detail-panel {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px 6px 0 0;
+  font-size: var(--fs-body);
+  line-height: 1.55;
+}
+
+:root .shell .ext-detail-panel[hidden] { display: none; }
+:root .shell .ext-detail-dialog .plugin-market-detail-metadata {
+  padding: 0;
+  border-top: none;
+  font-size: var(--fs-body);
+}
+:root .shell .ext-detail-dialog .plugin-market-detail-metadata > div {
+  grid-template-columns: minmax(120px, 23%) minmax(0, 1fr);
+}
+:root .shell .ext-detail-dialog .plugin-market-detail-actions { margin-top: 14px; flex-wrap: wrap; }
+:root .shell .ext-detail-dialog .extension-manager-panel { margin: 0; }
+:root .shell .ext-detail-settings .extension-config-form {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  gap: 16px;
+}
+:root .shell .ext-detail-settings .extension-config-field { overflow-wrap: anywhere; }
+:root .shell .ext-detail-settings .extension-config-actions {
+  position: sticky;
+  bottom: 0;
+  background: hsl(var(--surface-raised));
+  padding: 12px 0 2px;
+  border-top: 1px solid hsl(var(--border));
+}
+body:has(.ext-detail-dialog) .app-select-menu-portal { z-index: 2001; }
+:root .shell .ext-detail-readme {
+  --codex-plus-text: hsl(var(--foreground));
+  --codex-plus-text-secondary: hsl(var(--muted-foreground));
+  --codex-plus-border: hsl(var(--border));
+  --codex-plus-border-subtle: hsl(var(--border));
+  --codex-plus-bg-hover: hsl(var(--muted));
+  --codex-plus-switch-on: hsl(var(--primary));
+}
+:root .shell .ext-detail-readme img { cursor: zoom-in; }
+
+:root .shell .ext-detail-previews {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  margin: 0 0 10px;
+  overflow-x: auto;
+}
+
+:root .shell .ext-detail-preview-item {
+  flex: none;
+  height: min(116px, 15vh);
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: hsl(var(--card));
+  cursor: zoom-in;
+}
+
+:root .shell .ext-detail-preview-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+:root .shell .ext-detail-repo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: hsl(var(--foreground));
+  font: inherit;
+  cursor: pointer;
+}
+
+:root .shell .ext-detail-repo-link:hover {
+  text-decoration: underline;
+}
+
+:root .shell .ext-market-icon .cx-status-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+}
+
+:root .shell .ext-market-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+:root .shell .ext-market-icon img.ext-row-avatar {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  display: block;
+}
+
+:root .shell .ext-market-icon img.ext-row-avatar[data-loading="true"],
+:root .shell .ext-cover-stage img.ext-cover-img[data-loading="true"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+:root .shell .ext-row-letter {
+  color: hsl(var(--foreground) / 0.8);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+
+:root .shell .ext-market-row-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  max-height: 18px;
+  overflow: hidden;
+}
+
+:root .shell .ext-market-row-badges .cx-badge {
+  height: 17px;
+  padding: 0 5px;
+  font-size: var(--fs-micro);
+}
+
+:root .shell .ext-market-row-badges .cx-badge svg,
+:root .shell .ext-row .cx-badge svg {
+  width: 10px;
+  height: 10px;
+  margin-right: 2px;
+}
+
+:root .shell .ext-market-row-installed {
+  border: 1px solid hsl(var(--status-success) / 0.28);
+  background: hsl(var(--status-success) / 0.12);
+  color: hsl(var(--status-success));
+}
+
+/* 市场里社区区域的轻量控制行（替代大橙色横幅） */
+:root .shell .ext-community-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 8px;
+  border-top: 1px solid hsl(var(--border) / 0.55);
+}
+
+:root .shell .ext-community-bar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+:root .shell .ext-community-bar-right {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+:root .shell .ext-community-note {
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+:root .shell .ext-market-empty {
+  margin: 4px 0;
+  padding: 20px 8px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-body);
+}
+
+/* 拓展行（兼容旧 .ext-row 使用方） */
+:root .shell .ext-row .cx-row-icon {
+  overflow: hidden;
+}
+
+:root .shell .ext-row .cx-row-icon img.ext-row-avatar {
+  width: 30px;
+  height: 30px;
+  object-fit: cover;
+}
+
+.shell-portal .ext-row-menu-item,
+:root .shell .ext-row-menu-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shell-portal .ext-row-menu-item svg,
+:root .shell .ext-row-menu-item svg {
+  flex: none;
+}
+
+/* 本地拓展行：状态文字只在开关之外有话说时出现。 */
+:root .shell .ext-local-row .user-script-state-label {
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  white-space: nowrap;
+  cursor: default;
+}
+
+:root .shell .ext-local-row .user-script-state-label[hidden] {
+  display: none;
+}
+
+:root .shell .ext-local-row .user-script-state-label[data-state="failed"] {
+  color: hsl(var(--status-error));
+}
+
+:root .shell .ext-local-row .user-script-state-label[data-state="globalOff"],
+:root .shell .ext-local-row .user-script-state-label[data-state="notLoaded"],
+:root .shell .ext-local-row .user-script-state-label[data-state="loading"] {
+  color: hsl(var(--status-warning));
+}
+
+:root .shell .ext-local-row .mg-icon-button {
+  color: hsl(var(--muted-foreground));
+}
+
+/* 行内展开（拓展设置、管理面板、dsh 插件明细）：跟在行下面，缩进到文字列。 */
+:root .shell .cx-row-expand {
+  padding: 10px 16px 16px 60px;
+  border-top: 1px solid hsl(var(--cx-row-divider));
+}
+
+:root .shell .cx-row-expand + .cx-row {
+  border-top: 1px solid hsl(var(--cx-row-divider));
+}
+
+/* 卡片里的提示条（社区开关）。 */
+:root .shell .cx-banner .gw-switch,
+:root .shell .cx-banner [role="switch"] {
+  flex: none;
+}
+
+/* ── dsh 插件 ────────────────────────────────────────────────── */
+
+:root .shell .dsh-import-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+:root .shell .dsh-import-card .dsh-plugins-import input {
+  height: 34px;
+}
+
+:root .shell .dsh-index summary {
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  cursor: pointer;
+}
+
+:root .shell .dsh-index[open] summary {
+  margin-bottom: 8px;
+}
+
+:root .shell .dsh-index > .dsh-plugins-market {
+  margin-top: 8px;
+}
+
+:root .shell .dsh-intro-hint {
+  display: inline-flex;
+  cursor: help;
+}
+
+:root .shell .dsh-plugin-chevron {
+  color: hsl(var(--muted-foreground));
+  transition: transform 0.15s ease;
+}
+
+:root .shell .dsh-plugin-chevron[data-open] {
+  transform: rotate(180deg);
+}
+
+/* 明细已经在卡片里，不再自带边框和底色。 */
+:root .shell .cx-row-expand.dsh-plugin-card {
+  padding: 8px 16px 16px 56px;
+  border: 0;
+  border-top: 1px solid hsl(var(--cx-row-divider));
+  border-radius: 0;
+  background: transparent;
+}
+
+:root .shell .cx-row-expand.dsh-plugin-card[data-enabled="false"] {
+  opacity: 1;
+}
+
+/* ── Skills ──────────────────────────────────────────────────── */
+
+:root .shell .cx-skill-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  container-type: inline-size;
+}
+
+:root .shell .cx-skill-groups .cx-agent-toggles {
+  max-width: min(42cqi, 480px);
+  padding-block: 2px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+/* 右边还有没露出来的 Agent 时淡出，不留半截胶囊。 */
+:root .shell [data-agents-more="true"] .cx-agent-toggles {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+}
+
+:root .shell .cx-skill-agent-scroll {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  align-self: flex-end;
+  flex: none;
+  margin: 0 50px -8px 0;
+  overflow-x: auto;
+  background: hsl(var(--background));
+  scrollbar-color: hsl(var(--muted-foreground)) hsl(var(--muted));
+}
+
+:root .shell .cx-skill-agent-scroll > div {
+  height: 1px;
+}
+
+:root .shell .cx-skill-groups .mg-skill-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+:root .shell .cx-skill-groups .mg-skill-group[data-dragging="true"] {
+  position: relative;
+  z-index: 2;
+  opacity: 0.85;
+}
+
+/* 分组标题：卡片外的小标题（拖动柄 + 折叠箭头 + 名字 + 数量），右侧和行里的 Agent 胶囊同一列是这一组的批量开关。 */
+:root .shell .cx-skill-group-head {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 14px 0 0;
+}
+
+:root .shell .cx-skill-group-head .mg-skill-drag,
+:root .shell .cx-skill-group-head .mg-skill-drag-placeholder {
+  display: inline-flex;
+  width: 20px;
+  height: 24px;
+  flex: none;
+  color: hsl(var(--muted-foreground) / 0.7);
+}
+
+:root .shell .cx-skill-group-head .mg-skill-drag {
+  cursor: grab;
+}
+
+:root .shell .cx-skill-group-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: hsl(var(--foreground) / 0.92);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+:root .shell .cx-skill-group-toggle svg {
+  flex: none;
+  align-self: center;
+  color: hsl(var(--muted-foreground));
+  transition: transform 0.15s ease;
+}
+
+:root .shell .cx-skill-group-toggle strong {
+  overflow: hidden;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root .shell .cx-skill-group-aside {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+:root .shell .cx-skill-group-aside .cx-skill-update-group:not(:disabled) {
+  color: hsl(var(--status-success));
+  background: hsl(var(--status-success) / 0.09);
+}
+
+:root .shell .cx-skill-group-aside .cx-skill-update-group:not(:disabled):hover {
+  background: hsl(var(--status-success) / 0.18);
+}
+
+:root .shell .cx-skill-review {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+:root .shell .cx-skill-review .cx-secondary {
+  white-space: normal;
+  height: auto;
+  min-height: 28px;
+}
+
+/* 批量开关：全开实心、部分开半实心（虚线描边），全关描边。 */
+:root .shell .cx-skill-batch[aria-pressed="mixed"] {
+  border-style: dashed;
+  border-color: hsl(var(--status-success) / 0.45);
+  background: hsl(var(--status-success) / 0.05);
+  color: hsl(var(--foreground) / 0.85);
+}
+
+:root .shell .cx-skill-menu-spacer {
+  width: 28px;
+  flex: none;
+}
+
+:root .shell .cx-skill-row .cx-row-title {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+
+:root .shell .cx-skill-row .cx-skill-source {
+  overflow: hidden;
+  max-width: 220px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root .shell .cx-skill-row .cx-row-controls > span {
+  display: inline-flex;
+}
+
+:root .shell .cx-skill-failures {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 120px;
+  margin: 2px 0 0;
+  overflow: auto;
+}
+
+:root .shell .cx-skill-repo-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:root .shell .mg-skills-page .cx-filters-trailing .mg-icon-button {
+  color: hsl(var(--muted-foreground));
+}
+
+:root .shell .mg-skills-page .cx-filters {
+  flex-wrap: wrap;
+}
+
+/* ── 会话 ────────────────────────────────────────────────────── */
+
+/* 多 Agent 会话列表外面还包着网关页的容器：在会话页里收到和其他页同宽，去掉内层滚动的留白。 */
+:root .shell .screen.management-screen > .mg-page.gateway-page {
+  width: min(100%, var(--cx-content));
+}
+
+:root .shell .screen.management-screen > .mg-page.gateway-page > .gw-content {
+  width: 100%;
+  margin-right: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+:root .shell .cx-sessions,
+:root .shell .mg-session-page.cx-page {
+  gap: 16px;
+}
+
+:root .shell .mg-session-page.cx-page {
+  flex: none;
+  min-height: auto;
+}
+
+:root .shell .cx-chat-link .cx-row-controls {
+  width: min(65%, 460px);
+}
+:root .shell .cx-chat-link input { min-width: 0; flex: 1; }
+:root .shell .cx-chat-link button { flex: none; white-space: nowrap; }
+
+:root .shell .cx-session-row {
+  min-height: 48px;
+}
+
+:root .shell .cx-session-row .cx-row-main {
+  padding-block: 8px;
+}
+
+:root .shell .cx-session-row .cx-row-icon {
+  background: transparent;
+}
+
+:root .shell .cx-session-row .cx-row-icon img,
+:root .shell .cx-session-row .cx-row-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+:root .shell .cx-session-row .cx-row-icon input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: hsl(var(--foreground));
+}
+
+:root .shell .cx-session-row .cx-row-controls {
+  gap: 2px;
+}
+
+:root .shell .cx-session-time {
+  min-width: 72px;
+  margin-right: 8px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  text-align: right;
+  white-space: nowrap;
+}
+
+:root .shell .cx-session-row .mg-icon-button {
+  color: hsl(var(--muted-foreground));
+}
+
+:root .shell .cx-session-row .cx-session-delete:hover:not(:disabled) {
+  color: hsl(var(--status-error));
+}
+
+:root .shell .cx-session-path {
+  overflow: hidden;
+  max-width: 420px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root .shell .cx-session-more {
+  display: flex;
+  width: 100%;
+  min-height: 38px;
+  align-items: center;
+  padding: 0 14px 0 56px;
+  border: 0;
+  border-top: 1px solid hsl(var(--cx-row-divider));
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  font: inherit;
+  font-size: var(--fs-small);
+  text-align: left;
+  cursor: pointer;
+}
+
+:root .shell .cx-session-more:hover {
+  background: hsl(var(--accent) / 0.35);
+  color: hsl(var(--foreground));
+}
+
+/* 「全部」页签只显示前 300 个时的说明。 */
+:root .shell .cx-session-limit {
+  margin: 0 0 8px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+/* 批量选择时的一条操作栏。 */
+:root .shell .cx-session-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--cx-radius);
+  background: hsl(var(--card));
+}
+
+:root .shell .cx-session-selection .mg-session-selected-count {
+  color: hsl(var(--foreground));
+  font-size: var(--fs-body);
+  font-weight: 500;
+}
+
+:root .shell .cx-session-selection-spacer {
+  flex: 1 1 auto;
+}
+
+:root .shell .cx-session-selection .mg-danger-button:not(:disabled) {
+  border-color: hsl(var(--status-error) / 0.45);
+  color: hsl(var(--status-error));
+}
+
+/* 项目小标题：折叠箭头 + 名字 + 数量 + 路径。 */
+:root .shell .cx-session-group {
+  gap: 8px;
+}
+
+:root .shell .cx-session-group + .cx-session-group {
+  margin-top: 6px;
+}
+
+/* 收起的分组只剩标题行，不需要再留分区间距。 */
+:root .shell .cx-session-group:has(.cx-session-group-toggle[aria-expanded="false"]) + .cx-session-group {
+  margin-top: -12px;
+}
+
+:root .shell .cx-session-group-head {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 4px 0 0;
+}
+
+:root .shell .cx-session-group-toggle {
+  display: inline-flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: hsl(var(--foreground) / 0.92);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+:root .shell .cx-session-group-toggle svg {
+  flex: none;
+  align-self: center;
+  color: hsl(var(--muted-foreground));
+}
+
+:root .shell .cx-session-group-toggle strong {
+  overflow: hidden;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root .shell .cx-session-group-toggle small {
+  overflow: hidden;
+  min-width: 0;
+  margin-left: auto;
+  padding-left: 12px;
+  color: hsl(var(--muted-foreground));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 项目小标题右侧的「重新定位目录」：平时是淡色的小图标，悬停才明显。 */
+:root .shell .cx-session-group-head .cx-session-relocate {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  color: hsl(var(--muted-foreground));
+}
+
+:root .shell .cx-session-group-head .cx-session-relocate:hover {
+  color: hsl(var(--foreground));
+}
+
+:root .shell .cx-session-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+:root .shell .cx-session-pagination > span {
+  margin-right: auto;
+}
+
+/* 修复与维护：页面底部一条折叠卡片，平时只占一行。 */
+:root .shell .mg-session-page > .session-maintenance {
+  margin: 0;
+  border: 0;
+  border-radius: var(--cx-radius);
+  background: hsl(var(--card));
+}
+
+:root .shell .mg-session-page > .session-maintenance > .session-maintenance-summary {
+  min-height: 48px;
+  padding: 0 14px;
+}
+
+:root .shell .mg-session-page > .session-maintenance > .session-maintenance-content {
+  max-height: none;
+  padding: 0;
+  border-top: 1px solid hsl(var(--cx-row-divider));
+}
+
+:root .shell .mg-session-page .session-maintenance-auto-state[data-enabled="true"] {
+  color: hsl(var(--status-success));
+}
+
+:root .shell .mg-session-page .session-maintenance-status {
+  color: hsl(var(--muted-foreground));
+}
+
+:root .shell .mg-session-page .session-maintenance-status[data-error="true"] {
+  color: hsl(var(--status-warning));
+}
+
+:root .shell .session-repair-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+:root .shell .session-repair-rows .setting-row-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+:root .shell .session-repair-rows .app-select {
+  min-width: 220px;
+}
+
+:root .shell .session-repair-rows > .settings-autosave {
+  justify-content: flex-end;
+  padding: 10px 14px;
+}
+
+/* 行间细线贯通整张卡，文字和标题行左边对齐。 */
+:root .shell .session-repair-rows > :not(.settings-autosave) {
+  padding-inline: 14px;
+}
+
+:root .shell .ext-community-toggle-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root .shell .ext-community-toggle-label {
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+
+.relay-model-import-workbench > .relay-model-save-note { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 1080px) {
+  :root .shell .cx-prompts-page .cx-row:has(.cx-prompts-agent-controls) { flex-wrap: wrap; gap: 8px; padding-block: 12px; }
+  :root .shell .cx-prompts-page .cx-row:has(.cx-prompts-agent-controls) > .cx-row-main { flex-basis: 100%; }
+  :root .shell .cx-prompts-page .cx-row-controls:has(.cx-prompts-agent-controls) { flex: 1 1 auto; max-width: 100%; justify-content: flex-start; }
+}

@@ -23,7 +23,81 @@
     return `<span class="csw-status-stage">${faceHtml()}</span>`;
   }
 
+  function isSafeFloatingPanelSvg(raw) {
+    const text = String(raw ?? "").trim();
+    if (!/^<svg[\s>]/i.test(text) || !/<\/svg>$/i.test(text)) return false;
+    if (text.toLowerCase().indexOf("</svg>") !== text.length - 6) return false;
+    if (/<!(?:doctype|entity|\[cdata\[)/i.test(text) || /<\?/.test(text)) return false;
+    const decodeEntities = (value) => String(value ?? "")
+      .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      })
+      .replace(/&#([0-9]+);?/g, (_, dec) => {
+        const code = parseInt(dec, 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      })
+      .replace(/&colon;/gi, ":")
+      .replace(/&tab;|&newline;/gi, "");
+    const hasDangerousValue = (value) => {
+      const decoded = decodeEntities(value);
+      const compact = decoded.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
+      if (/(?:javascript|vbscript|data|file|http|https):/.test(compact)) return true;
+      for (const match of decoded.matchAll(/url\s*\(\s*([^)]*)\)/gi)) {
+        const inner = match[1].trim().replace(/^['"]|['"]$/g, "");
+        if (!/^#[a-zA-Z0-9_-]+$/.test(inner)) return true;
+      }
+      return false;
+    };
+    if (/<(?:script|foreignobject|iframe|object|embed|style|use|image|feimage|animate|animatemotion|animatetransform|set|a|handler|listener|link|meta|base)\b/i.test(text)) return false;
+    if (/\bon[a-z]+\s*=/i.test(text)) return false;
+    if (/\b(?:href|xlink:href|src|action|formaction|style)\s*=/i.test(text)) return false;
+    const decodedCompact = decodeEntities(text).replace(/[\u0000-\u0020]+/g, "").toLowerCase();
+    if (/(?:javascript|vbscript|data:text\/html|data:image\/svg)/.test(decodedCompact)) return false;
+    if (typeof DOMParser === "function") {
+      try {
+        const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+        const root = doc?.documentElement;
+        if (!root || (root.localName || root.tagName || "").toLowerCase() !== "svg") return false;
+        if (doc.querySelector("parsererror")) return false;
+        const allowedTags = new Set([
+          "svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon",
+          "defs", "lineargradient", "radialgradient", "stop", "clippath", "mask", "title", "desc",
+          "symbol", "pattern", "filter", "fegaussianblur", "feoffset", "feblend", "fecolormatrix",
+          "fecomponenttransfer", "fefunca", "fefuncr", "fefuncg", "fefuncb", "fecomposite", "femerge", "femergenode",
+          "text", "tspan",
+        ]);
+        for (const node of [root, ...root.querySelectorAll("*")]) {
+          const tag = (node.localName || node.tagName || "").toLowerCase();
+          if (!allowedTags.has(tag)) return false;
+          for (const attr of Array.from(node.attributes || [])) {
+            const name = (attr.name || "").toLowerCase();
+            const val = attr.value || "";
+            if (name.startsWith("on") || name === "style" || name === "href" || name === "xlink:href" || name === "src") return false;
+            if (name === "xmlns" || name.startsWith("xmlns:")) {
+              if (!/^https?:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xlink)$/i.test(val.trim())) return false;
+              continue;
+            }
+            if (hasDangerousValue(val)) return false;
+          }
+        }
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function viewTabHtml(view) {
+    const extension = extensionTab(view);
+    if (extension) {
+      const active = state.activeTab === view;
+      const label = escapeAttr(extension.title || extension.id);
+      const icon = typeof extension.icon === "string" && isSafeFloatingPanelSvg(extension.icon)
+        ? extension.icon.trim()
+        : `<span class="csw-ext-glyph" aria-hidden="true">${escapeHtml(extension.icon || "◇")}</span>`;
+      return `<button class="csw-icon" type="button" data-view="${escapeAttr(view)}" data-reorderable="false" data-active="${active}" role="tab" aria-selected="${active}" title="${label}" aria-label="${label}" data-codex-plus-ext="${escapeAttr(extension.scriptKey || "floating-tab")}">${icon}</button>`;
+    }
     const isNext = view === "next";
     const active = state.activeTab === view;
     return `<button class="csw-icon" type="button" data-view="${view}" data-reorderable="true" data-active="${active}" role="tab" aria-selected="${active}" title="${isNext ? "下一步建议" : "回答大纲"}" aria-label="${isNext ? "下一步建议" : "回答大纲"}">${iconSvg(isNext ? "next" : "outline")}</button>`;
@@ -143,6 +217,7 @@
   }
 
   function refreshControlState() {
+    if (extensionTab(state.activeTab)) return { blocked: false, title: "刷新" };
     if (state.activeTab === "settings") {
       return { blocked: false, title: "重新读取设置" };
     }
@@ -155,6 +230,7 @@
   }
 
   function refreshCurrentView() {
+    if (extensionTab(state.activeTab)) return renderFloat();
     if (state.activeTab === "settings") return reloadSettings();
     if (state.activeTab === "outline") return refreshOutline();
     if (!stepwiseEnabled()) return;
@@ -214,6 +290,13 @@
     const tone = statusToneForView(expression);
     const paneCue = activePaneCue();
     const viewTabs = enabledViewOrder().map(viewTabHtml).join("");
+    // 拓展页签的内容由拓展自己画：换掉面板内容前先让上一次的 render 收尾。
+    const previousCleanup = state.extensionViewCleanup;
+    state.extensionViewCleanup = null;
+    if (typeof previousCleanup === "function") {
+      try { previousCleanup(); } catch {}
+    }
+    const extension = extensionTab(state.activeTab);
     state.panel.innerHTML = `
       <div class="csw-head">
         <div class="csw-head-side csw-head-left">
@@ -229,8 +312,8 @@
           <button class="csw-icon" type="button" data-view="settings" data-active="${state.activeTab === "settings"}" aria-pressed="${state.activeTab === "settings"}" title="设置" aria-label="设置">${iconSvg("settings")}</button>
         </div>
       </div>
-      <div class="csw-body" data-view-body="${state.activeTab}">
-        <div class="csw-mouth-stage" data-mouth-stage="${state.activeTab}">${state.activeTab === "settings" ? settingsHtml() : state.activeTab === "outline" ? outlineHtml() : nextHtml()}</div>
+      <div class="csw-body" data-view-body="${escapeAttr(state.activeTab)}">
+        <div class="csw-mouth-stage" data-mouth-stage="${escapeAttr(state.activeTab)}">${extension ? `<div class="csw-ext-view" data-codex-plus-ext="${escapeAttr(extension.scriptKey || "floating-tab")}"></div>` : state.activeTab === "settings" ? settingsHtml() : state.activeTab === "outline" ? outlineHtml() : nextHtml()}</div>
       </div>
     `;
     if (state.activeTab === "outline") alignOutlineNestedText();
@@ -257,7 +340,16 @@
     state.panel.querySelector("[data-action='theme']")?.addEventListener("click", toggleCodexTheme);
     applyMaterial({ animate: false });
 
-    if (state.activeTab === "settings") attachSettingsEvents();
+    if (extension) {
+      const container = state.panel.querySelector(".csw-ext-view");
+      try {
+        const cleanup = container && extension.render({ container, close: () => setOpen(false, "panel") });
+        if (typeof cleanup === "function") state.extensionViewCleanup = cleanup;
+      } catch (error) {
+        if (container) container.textContent = String(error?.message || error);
+        try { extension.fail?.(error); } catch {}
+      }
+    } else if (state.activeTab === "settings") attachSettingsEvents();
     else if (state.activeTab === "outline") attachOutlineEvents();
     else attachNextEvents();
     installViewTabReorder();
@@ -833,16 +925,17 @@
     renderFloat();
   }
 
+  // 「配置」打开 Codex 里的 Codex++ 设置页并滚到「下一步建议服务」：服务配置已不在管理器里。
+  // 入口由主注入脚本（46-service-settings.js）挂在 window 上；主脚本没加载时提示原因。
   async function openManager() {
     if (!isCurrentRuntime()) return;
-    const generation = state.runtimeGeneration;
-    state.settingsStatus = "正在打开 Codex++...";
-    renderFloat();
-    const payload = await bridgeCall("/manager/open-transient", {
-      page: "settings",
-      section: "stepwise",
-    });
-    if (!isCurrentRuntime(generation)) return;
-    state.settingsStatus = payload?.status === "ok" ? "已打开 Codex++" : payload?.message || "打开失败";
+    const open = window.__codexPlusOpenServiceSettings;
+    if (typeof open !== "function") {
+      state.settingsStatus = "Codex++ 设置页不可用";
+      renderFloat();
+      return;
+    }
+    open("stepwise");
+    state.settingsStatus = "";
     renderFloat();
   }

@@ -88,7 +88,7 @@ pub fn default_grok_home_dir() -> PathBuf {
         .map(PathBuf::from)
         .filter(|path| !path.as_os_str().is_empty() && !path.to_string_lossy().trim().is_empty())
         .unwrap_or_else(|| {
-            directories::BaseDirs::new()
+            crate::user_dirs::BaseDirs::new()
                 .map(|dirs| dirs.home_dir().join(".grok"))
                 .unwrap_or_else(|| PathBuf::from(".grok"))
         })
@@ -357,9 +357,14 @@ fn parse_document(contents: &str, path: &Path) -> anyhow::Result<DocumentMut> {
     if contents.trim().is_empty() {
         return Ok(DocumentMut::new());
     }
-    contents
-        .parse::<DocumentMut>()
-        .with_context(|| format!("无法解析 Grok 配置 {}", path.display()))
+    // 解析错误不带原文（那一行可能是 api_key），只报行列。
+    contents.parse::<DocumentMut>().map_err(|error| {
+        crate::gateway::restore::toml_syntax_error(
+            &format!("Grok 配置 {}", path.display()),
+            contents,
+            error.span(),
+        )
+    })
 }
 
 fn read_optional_bytes(path: &Path) -> anyhow::Result<Vec<u8>> {
@@ -380,7 +385,7 @@ fn find_grok_cli(home: &Path) -> Option<PathBuf> {
     if bundled.is_file() {
         return Some(bundled);
     }
-    if let Some(user_local) = directories::BaseDirs::new()
+    if let Some(user_local) = crate::user_dirs::BaseDirs::new()
         .map(|dirs| dirs.home_dir().join(".local").join("bin").join(binary))
         .filter(|path| path.is_file())
     {

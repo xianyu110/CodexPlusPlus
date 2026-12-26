@@ -5,6 +5,7 @@ venv/
 *.egg-info/
 build/
 dist/
+.linux-build/
 target/
 node_modules/
 apps/codex-plus-manager/src-tauri/gen/
@@ -25,3 +26,37 @@ tools/codex-wechat/config.local.json
 pnpm-lock.yaml
 pnpm-workspace.yaml
 
+# project-specific
+/temp/
+.trae/
+plan.md
+plan_v2.md
+
+# agent 工作区产物：调试脚本 / 计划 / 临时提交信息，一律不入库
+work/
+.zcode/
+.tmp-commit-msg.txt
+.tmp-*.cjs
+assets/example.json
+issue*-repro.md
+stepfun-*-stall-bugreport.md
+
+
+# ZCode CLI 本地工作区配置
+.zcodeignore
+
+# agent/CLI 本地临时目录（.zcode/ 之外的变体）
+.zcodetmp/
+.tmp_*/
+
+# 并行 agent 用的独立 target 目录（默认的 target/ 已忽略，这些是变体）
+/target-*/
+
+# 设计 / 验收截图等本地产物，不入库
+/artifacts/
+
+# 2026-10 官网改版草稿，已被 site/ 的正式实现取代，暂留本地不入库
+/site-next/
+
+# Cloudflare Wrangler 本地缓存，不随源码提交
+/.wrangler/

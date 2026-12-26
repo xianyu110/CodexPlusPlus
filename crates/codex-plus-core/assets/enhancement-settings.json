@@ -1,0 +1,819 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "id": "core",
+      "title": "常规",
+      "description": "内置拓展总开关。",
+      "titleEn": "General",
+      "descriptionEn": "Master switch for built-in extensions.",
+      "descriptionTw": "內建擴充套件總開關。"
+    },
+    {
+      "id": "plugins",
+      "title": "模型与插件",
+      "description": "插件市场、模型列表、原生 Fast 与 Codex 实验开关。",
+      "managerTab": "general",
+      "titleEn": "Models and plugins",
+      "descriptionEn": "Plugin marketplace, model list, native Fast and Codex experiment flags.",
+      "descriptionTw": "外掛市場、模型列表、原生 Fast 與 Codex 實驗開關。"
+    },
+    {
+      "id": "input",
+      "title": "输入与发送",
+      "description": "输入框里的预测、粘贴、prompt 参数、语音听写，以及发送失败后的重试。",
+      "managerTab": "general",
+      "titleEn": "Input and sending",
+      "descriptionEn": "Composer predictions, paste, prompt arguments, dictation, and retries when sending fails.",
+      "descriptionTw": "輸入框裡的預測、貼上、prompt 引數、語音聽寫，以及傳送失敗後的重試。"
+    },
+    {
+      "id": "chat",
+      "title": "会话",
+      "description": "会话的删除、导出、回退、补载与同步。",
+      "managerTab": "general",
+      "titleEn": "Session",
+      "descriptionEn": "Deleting, exporting, rewinding, backfilling and syncing conversations.",
+      "descriptionTw": "會話的刪除、匯出、回退、補載與同步。"
+    },
+    {
+      "id": "appearance",
+      "title": "外观与阅读",
+      "description": "界面语言、对话宽度、回答折叠、主题与多开标识。",
+      "managerTab": "general",
+      "titleEn": "Appearance and reading",
+      "descriptionEn": "Interface language, conversation width, answer folding, themes and instance badge.",
+      "descriptionTw": "介面語言、對話寬度、回答摺疊、主題與多重啟動標識。"
+    },
+    {
+      "id": "pet",
+      "title": "桌宠与活动",
+      "description": "调整 Codex 原生桌宠与活动进度条。可点按的 Agent 桌宠在「工具 → Agent 桌宠」里设置。",
+      "managerTab": "general",
+      "titleEn": "Pets and activity",
+      "descriptionEn": "Adjust Codex's native pets and activity bar. The clickable agent pet lives under Tools → Agent pet.",
+      "descriptionTw": "調整 Codex 原生寵物與活動進度條。可點按的 Agent 寵物在「工具 → Agent 寵物」裡設定。"
+    },
+    {
+      "id": "stepwise",
+      "title": "下一步建议",
+      "description": "控制下一步建议与回答大纲。",
+      "managerTab": "stepwise",
+      "titleEn": "Next-step suggestions",
+      "descriptionEn": "Configure next-step suggestions and the answer outline.",
+      "descriptionTw": "控制下一步建議與回答大綱。"
+    },
+    {
+      "id": "standalone",
+      "title": "独立模式",
+      "description": "增强总开关关闭后仍会生效的补丁。",
+      "managerTab": "general",
+      "standalone": true,
+      "titleEn": "Standalone mode",
+      "descriptionEn": "Patches that still apply after the enhancement master switch is turned off.",
+      "descriptionTw": "增強總開關關閉後仍會生效的補丁。"
+    },
+    {
+      "id": "ext-permissions",
+      "title": "拓展权限",
+      "description": "允许拓展读取的本机数据。默认都关闭，按需打开。",
+      "titleEn": "Extension permissions",
+      "descriptionEn": "Local data extensions may read. All off by default; turn on only what you need.",
+      "descriptionTw": "允許擴充套件讀取的本機資料。預設都關閉，按需開啟。"
+    }
+  ],
+  "items": [
+    {
+      "key": "enhancementsEnabled",
+      "group": "core",
+      "control": "bool",
+      "title": "启用内置拓展",
+      "description": "关闭后暂停全部内置拓展（独立模式里的补丁除外），服务配置会保留。",
+      "masterGated": false,
+      "surfaces": [
+        "manager",
+        "codex"
+      ],
+      "titleEn": "Enable built-in extensions",
+      "descriptionEn": "Turning this off pauses all built-in extensions (except standalone patches) and keeps service settings.",
+      "descriptionTw": "關閉後暫停全部內建擴充套件（獨立模式裡的補丁除外），服務組態會保留。"
+    },
+    {
+      "key": "codexAppNativeBrowserRequireIdentification",
+      "builtin": "native-browser-identification",
+      "group": "plugins",
+      "control": "bool",
+      "title": "原生 Edge / Chrome 请求标识兼容（实验）",
+      "description": "此兼容补丁仅适配 Windows 上的 Edge / Chrome；下次启动 Codex 时应用。扩展可能保留请求标识设置。",
+      "platforms": [
+        "windows"
+      ],
+      "surfaces": [
+        "codex"
+      ],
+      "restart": true,
+      "titleEn": "Native Edge / Chrome request identification compatibility (experimental)",
+      "descriptionEn": "This compatibility patch supports Edge / Chrome on Windows and applies the next time you start Codex. Extensions may retain their request identification settings.",
+      "descriptionTw": "此相容補丁僅適配 Windows 上的 Edge / Chrome；下次啟動 Codex 時應用。擴充套件可能保留請求標識設定。"
+    },
+    {
+      "key": "codexAppPluginMarketplaceUnlock",
+      "builtin": "plugin-market-unlock",
+      "group": "plugins",
+      "control": "bool",
+      "title": "插件市场解锁",
+      "description": "API Key 模式下扩展插件市场请求，尽量显示完整插件列表；官方/混合模式通常不需要。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Plugin marketplace unlock",
+      "descriptionEn": "Expands plugin marketplace requests in API Key mode to show the full plugin list. Usually unnecessary in official/mixed mode.",
+      "descriptionTw": "API Key 模式下擴充套件外掛市場請求，儘量顯示完整外掛列表；官方/混合模式通常不需要。"
+    },
+    {
+      "key": "codexAppModelWhitelistUnlock",
+      "builtin": "model-whitelist-unlock",
+      "group": "plugins",
+      "control": "bool",
+      "title": "模型白名单解锁",
+      "description": "从环境变量和 config.toml 的 /v1/models 拉取模型并补进模型列表。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Model whitelist unlock",
+      "descriptionEn": "Pull models from environment variables and config.toml's /v1/models and add them to the model list.",
+      "descriptionTw": "從環境變數和 config.toml 的 /v1/models 拉取模型並補進模型列表。"
+    },
+    {
+      "key": "codexAppNativeFastUnlock",
+      "builtin": "native-fast-unlock",
+      "group": "plugins",
+      "control": "bool",
+      "title": "原生 Fast 强制解锁",
+      "description": "纯 API Key 模式恢复原生 Fast 开关；重新启动 Codex 后生效，实际支持与计费由供应商决定。",
+      "surfaces": [
+        "codex"
+      ],
+      "restart": true,
+      "titleEn": "Force unlock native Fast",
+      "descriptionEn": "Restore the native Fast switch in API key mode; restart Codex to apply. Actual support and billing depend on the provider.",
+      "descriptionTw": "純 API Key 模式恢復原生 Fast 開關；重新啟動 Codex 後生效，實際支援與計費由供應商決定。"
+    },
+    {
+      "key": "codexAppNativePredictions",
+      "builtin": "native-predictions",
+      "group": "input",
+      "control": "bool",
+      "title": "原生输入预测（实验）",
+      "description": "实验功能，默认关闭。在 Codex 原生输入框显示下一句灰字预测，按 Tab 接受为可编辑草稿，不会自动发送。仅对使用 API Key / 自定义供应商的本机对话生效；每个回合结束都会用当前供应商额外请求一次，消耗该供应商额度。ChatGPT 登录与远程 / SSH / 云端对话保持原样。重新启动 Codex 后生效。",
+      "surfaces": [
+        "codex"
+      ],
+      "restart": true,
+      "titleEn": "Native composer predictions (experimental)",
+      "descriptionEn": "Experimental, off by default. Shows a gray next-message prediction in the native Codex composer; press Tab to accept it as an editable draft. It is never sent automatically. Only applies to local conversations using an API key or custom provider; every finished turn makes one extra request to the current provider and consumes its quota. ChatGPT sign-in and remote, SSH or cloud conversations are unchanged. Restart Codex to apply.",
+      "descriptionTw": "實驗功能，預設關閉。在 Codex 原生輸入框顯示下一句灰字預測，按 Tab 接受為可編輯草稿，不會自動傳送。僅對使用 API Key / 自訂供應商的本機對話生效；每個回合結束都會用當前供應商額外請求一次，消耗該供應商額度。ChatGPT 登入與遠端 / SSH / 雲端對話保持原樣。重新啟動 Codex 後生效。"
+    },
+    {
+      "key": "codexAppThirdPartyReasoningCollapse",
+      "builtin": "reasoning-collapse",
+      "group": "appearance",
+      "control": "bool",
+      "title": "第三方模型回答完自动折叠过程",
+      "description": "给第三方模型的回复补上「最终回答 / 过程」标记，回答完后像官方模型一样把推理和命令过程收起来。只对经过 Codex++ 本地代理或网关的请求生效；个别上游不接受这个标记时请关闭。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Collapse third-party model work after the answer",
+      "descriptionEn": "Marks third-party model replies as final answer or progress, so reasoning and command steps collapse after the answer like official models. Only applies to requests through the Codex++ local proxy or gateway; turn off if an upstream rejects the marker.",
+      "descriptionTw": "給第三方模型的回覆補上「最終回答 / 過程」標記，回答完後像官方模型一樣把推理和命令過程收起來。只對經過 Codex++ 本機代理或閘道器的請求生效；個別上游不接受這個標記時請關閉。"
+    },
+    {
+      "key": "codexAppOfflineAutoReview",
+      "builtin": "offline-auto-review",
+      "group": "plugins",
+      "control": "bool",
+      "title": "拿不到远程开关时补开「替我审批」",
+      "description": "国内网络下 Codex 拉不到 OpenAI 的远程功能开关，权限菜单里的「替我审批」会消失。开启后只在远程开关完全为空时补开这一项，审批请求走当前供应商；能正常拿到远程开关时不做任何改动。关闭后重新启动 Codex 生效。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Restore \"Approve for me\" when remote flags are unavailable",
+      "descriptionEn": "When Codex cannot reach OpenAI's remote feature flags (common on restricted networks), \"Approve for me\" disappears from the permissions menu. When enabled, Codex++ restores just this option only if no remote flags were received at all; review requests go to your current provider. Nothing changes when remote flags load normally. Restart Codex after turning it off.",
+      "descriptionTw": "國內網路下 Codex 拉不到 OpenAI 的遠端功能開關，權限選單裡的「替我審批」會消失。開啟後只在遠端開關完全為空時補開這一項，審批請求走當前供應商；能正常拿到遠端開關時不做任何改動。關閉後重新啟動 Codex 生效。"
+    },
+    {
+      "key": "codexAppStatsigOverrides",
+      "builtin": "statsig-overrides",
+      "group": "plugins",
+      "control": "bool",
+      "title": "Statsig 界面增强",
+      "description": "强制打开几项界面侧的远程开关：隐藏升级与额度推销提示、放宽网络重试与流式超时、补开记忆、消息队列、会话时间线、侧聊 attach 与会话内权限刷新。每个开关都能在 Codex++ 设置的 Feature Lab →「Statsig 开关」里单独改，也能记录页面查询过的其他开关。只影响本机界面与超时参数，云端能力与配额不受影响；关闭后重新启动 Codex 生效。",
+      "surfaces": [
+        "codex"
+      ],
+      "restart": true,
+      "titleEn": "Statsig UI enhancements",
+      "descriptionEn": "Force a few client-side remote switches: hide upgrade and quota upsells, relax network retry and streaming timeouts, and turn on the Statsig switches for memories, the follow-up queue, thread timeline, side-chat attach and in-thread permission refresh. Each switch can be changed individually under Feature Lab → \"Statsig switches\" in Codex++ settings, which can also record other switches the page queries. Only local UI and timeout values change; cloud capabilities and quotas are unaffected. Restart Codex after turning this off.",
+      "descriptionTw": "強制開啟幾項介面側的遠端開關：隱藏升級與額度推銷提示、放寬網路重試與流式超時、補開記憶、訊息佇列、會話時間線、側聊 attach 與會話內權限重新整理。每個開關都能在 Codex++ 設定的 Feature Lab →「Statsig 開關」裡單獨改，也能記錄頁面查詢過的其他開關。隻影響本機介面與超時引數，雲端能力與配額不受影響；關閉後重新啟動 Codex 生效。"
+    },
+    {
+      "key": "codexAppReportedUsageCompaction",
+      "builtin": "reported-usage-compaction",
+      "group": "chat",
+      "control": "bool",
+      "title": "按上报用量判断压缩（实验）",
+      "description": "仅对 Codex App 和 CLI 中已经经过本地代理的请求生效，按上报用量判断压缩，不改 usage，也不自动启用代理。开关变更在下一次响应后生效；旧会话首次响应前仍可能按原估算触发压缩。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Use reported usage for compaction (experimental)",
+      "descriptionEn": "Only applies to Codex App and CLI requests already routed through the local proxy. Uses reported usage for compaction without changing usage or enabling the proxy. Switch changes take effect after the next response; older conversations may still compact from the original estimate before their first response.",
+      "descriptionTw": "僅對 Codex App 和 CLI 中已經經過本機代理的請求生效，按上報用量判斷壓縮，不改 usage，也不自動啟用代理。開關變更在下一次響應後生效；舊會話首次響應前仍可能按原估算觸發壓縮。"
+    },
+    {
+      "key": "codexAppSessionDelete",
+      "builtin": "session-delete",
+      "group": "chat",
+      "control": "bool",
+      "title": "会话删除",
+      "description": "在会话列表悬停显示删除按钮，并支持撤销。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Session deletion",
+      "descriptionEn": "Show a delete button on hover in the session list, with undo support.",
+      "descriptionTw": "在會話列表懸停顯示刪除按鈕，並支援撤銷。"
+    },
+    {
+      "key": "codexAppSessionDeleteSkipConfirm",
+      "parent": "session-delete",
+      "group": "chat",
+      "control": "bool",
+      "title": "删除会话时不再确认",
+      "description": "开启后删除本机会话不再弹出确认框，删除后仍可在提示里撤销。远端 / SSH 会话无法撤销，仍会要求确认。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Delete sessions without confirmation",
+      "descriptionEn": "When on, deleting a local session skips the confirmation dialog; you can still undo from the notice. Remote / SSH sessions cannot be undone and still ask for confirmation.",
+      "descriptionTw": "開啟後刪除本機會話不再彈出確認框，刪除後仍可在提示裡撤銷。遠端 / SSH 會話無法撤銷，仍會要求確認。"
+    },
+    {
+      "key": "codexAppSideChatSave",
+      "builtin": "side-chat-save",
+      "group": "chat",
+      "control": "bool",
+      "title": "旁支保存",
+      "description": "将本地侧聊及分叉时的主历史保存为普通会话，支持图片。回复中点击「保存」，会在本轮结束后自动保存。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Save side chats",
+      "descriptionEn": "Save local side chats as regular chats, including images and the parent history at the fork. Click Save during a reply to save automatically when the turn ends.",
+      "descriptionTw": "將本機側聊與分支建立時的主歷史儲存為一般對話，支援圖片。回覆中點選「儲存」，會在本輪結束後自動儲存。"
+    },
+    {
+      "key": "codexAppTurnRewind",
+      "builtin": "turn-rewind",
+      "group": "chat",
+      "control": "bool",
+      "title": "轮次回退（实验性）",
+      "description": "在回答菜单中撤销本轮及后续轮次的可恢复操作，AI 报告全部完成后才截断会话。仅支持本地聊天；恢复记录保存在本机，不是系统快照。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Turn rewind (experimental)",
+      "descriptionEn": "Undo recoverable operations from a reply and later turns, then truncate history only after the AI reports full completion. Local chats only; recovery records stay on this device. This is not a system snapshot.",
+      "descriptionTw": "在回答選單中撤銷本輪及後續輪次的可恢復操作，AI 報告全部完成後才截斷會話。僅支援本機聊天；恢復記錄儲存在本機，不是系統快照。"
+    },
+    {
+      "key": "codexAppDisableWorkView",
+      "builtin": "disable-work-view",
+      "group": "plugins",
+      "control": "bool",
+      "title": "纯 API 模式禁用 Work 视图",
+      "description": "Work 视图要求 ChatGPT 账号身份，纯 API Key 下发送消息会报 Work browser access requires an authenticated account。开启后每次启动 Codex 前把详情模式写回 Codex；重新启动 Codex 后生效。",
+      "surfaces": [
+        "codex"
+      ],
+      "restart": true,
+      "titleEn": "Disable Work view in Pure API mode",
+      "descriptionEn": "Work view requires a ChatGPT account identity; with a Pure API key, sending a message fails with \"Work browser access requires an authenticated account\". When enabled, the detail mode is switched back to Codex before each launch. Restart Codex to apply.",
+      "descriptionTw": "Work 檢視要求 ChatGPT 帳號身份，純 API Key 下發送訊息會報 Work browser access requires an authenticated account。開啟後每次啟動 Codex 前把詳情模式寫回 Codex；重新啟動 Codex 後生效。"
+    },
+    {
+      "key": "codexAppMarkdownExport",
+      "builtin": "markdown-export",
+      "group": "chat",
+      "control": "bool",
+      "title": "Markdown 导出",
+      "description": "在会话列表显示导出按钮，导出带时间戳的 Markdown。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Markdown export",
+      "descriptionEn": "Show an export button in the session list to export timestamped Markdown.",
+      "descriptionTw": "在會話列表顯示匯出按鈕，匯出帶時間戳的 Markdown。"
+    },
+    {
+      "key": "codexAppPasteFix",
+      "builtin": "paste-fix",
+      "group": "input",
+      "control": "bool",
+      "title": "粘贴修复",
+      "description": "从 Word 等富文本粘贴到 Codex composer 时只保留纯文本，避免被识别为图片/文件附件。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Paste fix",
+      "descriptionEn": "Keeps only plain text when pasting rich text (e.g. from Word) into the Codex composer, avoiding it being treated as an image/file attachment.",
+      "descriptionTw": "從 Word 等富文本貼上到 Codex composer 時只保留純文本，避免被識別為圖片/檔案附件。"
+    },
+    {
+      "key": "codexAppPromptArgs",
+      "builtin": "prompt-args",
+      "group": "input",
+      "control": "bool",
+      "title": "自定义 prompt 参数",
+      "description": "发送「/prompts:名字 参数」时按 Codex CLI 的规则替换 $1…$9、$ARGUMENTS 和 $名字（名字=值），缺参数时提示不发送；新加的 prompt 文件不用重启就能用。Codex 应用原生只把参数接在正文后面。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Custom prompt arguments",
+      "descriptionEn": "When sending \"/prompts:name args\", replace $1…$9, $ARGUMENTS and $NAME (NAME=value) the way Codex CLI does, and refuse to send when an argument is missing; newly added prompt files work without a restart. The Codex app on its own only appends the arguments to the prompt.",
+      "descriptionTw": "傳送「/prompts:名字 引數」時按 Codex CLI 的規則替換 $1…$9、$ARGUMENTS 和 $名字（名字=值），缺引數時提示不傳送；新加的 prompt 檔案不用重啟就能用。Codex 應用程式原生只把引數接在正文後面。"
+    },
+    {
+      "key": "codexAppSlashSkillsBar",
+      "group": "input",
+      "control": "bool",
+      "title": "斜杠触发 Skills 快捷条",
+      "description": "在输入框键入 / 时弹出已安装的 Skills 快捷条，点选后替换为 $skill。关闭后仅保留 Codex 原生斜杠菜单。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Slash-triggered Skills bar",
+      "descriptionEn": "Show a quick bar of installed Skills when typing / in the composer and insert $skill on click. Turn off to keep only Codex's native slash menu.",
+      "descriptionTw": "在輸入框鍵入 / 時彈出已安裝的 Skills 快捷條，點選後替換為 $skill。關閉後僅保留 Codex 原生斜槓選單。"
+    },
+    {
+      "key": "codexAppForceChineseLocale",
+      "builtin": "force-chinese-locale",
+      "builtinOn": "zh-CN",
+      "builtinOff": "off",
+      "group": "appearance",
+      "control": "select",
+      "title": "Codex 界面语言",
+      "description": "Codex 更新后变成英文、在 Codex 设置里也切不回中文时，在这里选简体中文或繁体中文。「不修改」由 Codex 自己决定，「跟随系统」按系统语言显示。改完从 Codex++ 重启 Codex 生效。",
+      "surfaces": [
+        "codex"
+      ],
+      "restart": true,
+      "options": [
+        {
+          "value": "off",
+          "label": "不修改",
+          "labelEn": "Don't change"
+        },
+        {
+          "value": "system",
+          "label": "跟随系统",
+          "labelEn": "Follow system"
+        },
+        {
+          "value": "zh-CN",
+          "label": "简体中文",
+          "labelEn": "Simplified Chinese"
+        },
+        {
+          "value": "zh-TW",
+          "label": "繁体中文",
+          "labelEn": "Traditional Chinese"
+        }
+      ],
+      "titleEn": "Codex UI Language",
+      "descriptionEn": "If Codex switched to English after an update and its own settings cannot switch it back, choose Simplified or Traditional Chinese here. \"Don't change\" leaves it to Codex; \"Follow system\" uses your system language. Restart Codex from Codex++ to apply.",
+      "descriptionTw": "Codex 更新後變成英文、在 Codex 設定裡也切不回中文時，在這裡選簡體中文或繁體中文。「不修改」由 Codex 自己決定，「跟隨系統」按系統語言顯示。改完從 Codex++ 重新啟動 Codex 生效。"
+    },
+    {
+      "key": "codexAppCapacityAutoRetry",
+      "builtin": "capacity-auto-retry",
+      "group": "input",
+      "control": "bool",
+      "title": "容量错误自动重试",
+      "description": "模型容量不足（Selected model is at capacity）时自动点「重试」。Codex 原生只会自动重试 4 次且带 10/30/120/300 秒倒计时，之后只剩手动按钮；开启后由 Codex++ 立刻接管，原生倒计时也不等。",
+      "surfaces": [
+        "codex"
+      ],
+      "codexInputs": [
+        {
+          "id": "capacityAutoRetryIntervalSeconds",
+          "label": "重试间隔（秒）",
+          "hint": "重试间隔（秒），0 表示立刻重试",
+          "labelEn": "Retry interval (seconds)",
+          "hintEn": "Retry interval (seconds), 0 for immediate retry"
+        },
+        {
+          "id": "capacityAutoRetryMaxAttempts",
+          "label": "最大自动重试次数",
+          "hint": "最大自动重试次数",
+          "labelEn": "Maximum auto retries",
+          "hintEn": "Maximum auto retries"
+        }
+      ],
+      "titleEn": "Auto-retry on capacity errors",
+      "descriptionEn": "Automatically clicks Retry when the selected model is at capacity. Codex only auto-retries four times on its own, spaced by a 10/30/120/300 second countdown, and then leaves a manual button; when enabled, Codex++ takes over immediately without waiting for that countdown.",
+      "descriptionTw": "模型容量不足（Selected model is at capacity）時自動點「重試」。Codex 原生只會自動重試 4 次且帶 10/30/120/300 秒倒計時，之後只剩手動按鈕；開啟後由 Codex++ 立刻接管，原生倒計時也不等。"
+    },
+    {
+      "key": "codexAppQuotaAutoContinue",
+      "builtin": "quota-auto-continue",
+      "group": "input",
+      "control": "bool",
+      "title": "额度恢复后自动继续",
+      "description": "默认关闭。只对在会话「…」菜单里选中的会话生效；当该会话最后一轮因额度用完而失败，且确认额度已恢复后，会自动发送一条继续消息并消耗额度。需要 Codex 保持打开。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Auto-continue after quota recovers",
+      "descriptionEn": "Off by default. Applies only to sessions you select from each session's \"...\" menu. When a selected session's last turn fails due to an exhausted quota and quota is confirmed available again, it automatically sends a continue message and consumes quota. Requires Codex to stay open.",
+      "descriptionTw": "預設關閉。只對在會話「…」選單裡選中的會話生效；當該會話最後一輪因額度用完而失敗，且確認額度已恢復後，會自動傳送一條繼續訊息並消耗額度。需要 Codex 保持開啟。"
+    },
+    {
+      "key": "codexAppThreadIdBadge",
+      "builtin": "thread-id-badge",
+      "group": "chat",
+      "control": "bool",
+      "title": "会话 ID 标识",
+      "description": "在侧边栏会话标题前显示短 ID 和 UUIDv7 创建时间，方便定位历史会话。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Session ID badge",
+      "descriptionEn": "Show a short ID and UUIDv7 creation time before session titles in the sidebar to help locate past sessions.",
+      "descriptionTw": "在側邊欄會話標題前顯示短 ID 和 UUIDv7 建立時間，方便定位歷史會話。"
+    },
+    {
+      "key": "codexAppConversationView",
+      "builtin": "conversation-view",
+      "group": "appearance",
+      "control": "bool",
+      "title": "对话居中宽度",
+      "description": "把主对话和输入框限制到固定最大宽度，适合大屏阅读。",
+      "surfaces": [
+        "codex"
+      ],
+      "codexInputs": [
+        {
+          "id": "conversationViewMaxWidth",
+          "label": "对话最大宽度（像素）",
+          "hint": "对话最大宽度（像素）",
+          "labelEn": "Max conversation width (px)",
+          "hintEn": "Max conversation width (px)"
+        }
+      ],
+      "titleEn": "Centered conversation width",
+      "descriptionEn": "Constrain the main conversation and input box to a fixed max width, good for large-screen reading.",
+      "descriptionTw": "把主對話和輸入框限制到固定最大寬度，適合大屏閱讀。"
+    },
+    {
+      "key": "codexAppThreadScrollRestore",
+      "builtin": "thread-scroll-restore",
+      "group": "chat",
+      "control": "bool",
+      "title": "切换对话保留位置",
+      "description": "切换 thread 时恢复上一次浏览位置。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Preserve scroll position across threads",
+      "descriptionEn": "Restore the last scroll position when switching threads.",
+      "descriptionTw": "切換 thread 時恢復上一次瀏覽位置。"
+    },
+    {
+      "key": "codexAppHistoryTurnRecovery",
+      "builtin": "history-turn-recovery",
+      "group": "chat",
+      "control": "bool",
+      "title": "历史轮次补载（实验）",
+      "description": "索引检查后补齐当前会话的历史消息和用时，默认关闭。Codex 26.1201 起由原生分页加载，此项不再生效。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Historical turn recovery (experimental)",
+      "descriptionEn": "Recover historical messages and timing in the current conversation after an index check. Off by default.",
+      "descriptionTw": "索引檢查後補齊當前會話的歷史訊息和用時，預設關閉。Codex 26.1201 起由原生分頁載入，此項不再生效。"
+    },
+    {
+      "key": "sessionIndexRepairEnabled",
+      "group": "chat",
+      "control": "bool",
+      "title": "启动前修复会话索引",
+      "description": "启动前检查会话数据库中缺失的消息投影并补齐；只增不改，不会改写会话归属。运行期间每 30 分钟复查索引。保存设置后生效。",
+      "masterGated": false,
+      "surfaces": [
+        "manager",
+        "codex"
+      ],
+      "titleEn": "Repair session index before launch",
+      "descriptionEn": "Scans the session database before launch and backfills missing message projections; append-only and never rewrites thread ownership. Re-checks the index every 30 minutes while running. Applies after saving settings.",
+      "descriptionTw": "啟動前檢查會話資料庫中缺失的訊息投影並補齊；只增不改，不會改寫會話歸屬。執行期間每 30 分鐘複查索引。儲存設定後生效。"
+    },
+    {
+      "key": "providerSyncEnabled",
+      "group": "chat",
+      "control": "bool",
+      "title": "切换供应商时同步会话归属",
+      "description": "启动前把历史会话的供应商归属批量改写到当前供应商，让不同供应商名下的会话归入当前列表。只改写归属，不删除会话。保存设置后生效。",
+      "masterGated": false,
+      "surfaces": [
+        "manager",
+        "codex"
+      ],
+      "titleEn": "Sync thread ownership when switching providers",
+      "descriptionEn": "Rewrites the provider ownership of historical threads to the current provider before launch, so threads from other providers appear in the current list. Ownership only; no threads are deleted. Applies after saving settings.",
+      "descriptionTw": "啟動前把歷史會話的供應商歸屬批次改寫到當前供應商，讓不同供應商名下的會話歸入當前列表。只改寫歸屬，不刪除會話。儲存設定後生效。"
+    },
+    {
+      "key": "threadModelFollowSwitchEnabled",
+      "group": "chat",
+      "control": "bool",
+      "title": "切换模型后旧会话跟随新默认",
+      "description": "切换供应商或默认模型后，下次启动前把仍停在旧默认模型的会话改为新默认；手动选过模型的会话不变。保存设置后生效。",
+      "masterGated": false,
+      "surfaces": [
+        "manager",
+        "codex"
+      ],
+      "titleEn": "Existing sessions follow the new default model",
+      "descriptionEn": "After switching provider or default model, sessions still on the previous default move to the new default before the next launch. Sessions with a manually chosen model are untouched. Takes effect after saving settings.",
+      "descriptionTw": "切換供應商或預設模型後，下次啟動前把仍停在舊預設模型的會話改為新預設；手動選過模型的會話不變。儲存設定後生效。"
+    },
+    {
+      "key": "keepProjectsWithoutAccount",
+      "group": "chat",
+      "control": "bool",
+      "title": "非官方登录时保留本地项目",
+      "description": "登录过 ChatGPT 后改用 API Key、本地服务或聚合供应商，Codex 每次启动都会清空项目列表。开启后由 Codex++ 启动前把最近使用账号的项目带到当前模式，切回官方登录时归还该账号；写入前自动备份。重新启动 Codex 后生效。",
+      "masterGated": false,
+      "surfaces": [
+        "manager",
+        "codex"
+      ],
+      "titleEn": "Keep local projects without the official login",
+      "descriptionEn": "After signing in to ChatGPT and then switching to an API key, the local service or an aggregate provider, Codex clears the project list on every launch. When on, Codex++ carries the most recent account's projects into the current mode before launch and hands them back when you return to the official login; a backup is written first. Takes effect after restarting Codex.",
+      "descriptionTw": "登入過 ChatGPT 後改用 API Key、本機服務或聚合供應商，Codex 每次啟動都會清空專案列表。開啟後由 Codex++ 啟動前把最近使用帳號的專案帶到當前模式，切回官方登入時歸還該帳號；寫入前自動備份。重新啟動 Codex 後生效。"
+    },
+    {
+      "key": "codexAppActivityOverlayRight",
+      "builtin": "activity-overlay-right",
+      "group": "pet",
+      "control": "bool",
+      "title": "活动进度条右侧布局",
+      "description": "把 Codex 原生活动进度条、状态波形和活动悬浮框移到右侧，并镜像波形方向。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Activity bar on the right",
+      "descriptionEn": "Move Codex's native activity bar, status waveform and activity popover to the right, and mirror the waveform direction.",
+      "descriptionTw": "把 Codex 原生活動進度條、狀態波形和活動懸浮框移到右側，並映象波形方向。"
+    },
+    {
+      "key": "codexAppPetRealMouseLook",
+      "builtin": "pet-real-mouse",
+      "group": "pet",
+      "control": "bool",
+      "title": "桌宠跟随真实鼠标",
+      "description": "仅支持 V2 桌宠；不会修改宠物文件。将 V2 的 Computer Use 光标朝向动作映射到真实鼠标，V1 开启后安全不生效；拖拽、原生悬停或 Computer Use 活跃时自动让步。",
+      "platforms": [
+        "windows",
+        "macos"
+      ],
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Real-mouse pet look",
+      "descriptionEn": "V2 pets only; pet files are never modified. Maps the V2 Computer Use cursor-look animation to the real mouse cursor. V1 pets safely remain unchanged, while dragging, native hover, and active Computer Use take priority.",
+      "descriptionTw": "僅支援 V2 寵物；不會修改寵物檔案。將 V2 的 Computer Use 游標朝向動作對映到真實滑鼠，V1 開啟後安全不生效；拖曳、原生懸停或 Computer Use 活躍時自動讓步。"
+    },
+    {
+      "key": "codexAppStepwiseEnabled",
+      "builtin": "stepwise",
+      "group": "stepwise",
+      "control": "bool",
+      "title": "下一步建议",
+      "description": "根据当前回答生成下一步建议。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Next-step suggestions",
+      "descriptionEn": "Generate next-step suggestions from the current answer.",
+      "descriptionTw": "根據當前回答生成下一步建議。"
+    },
+    {
+      "key": "codexAppAnswerOutlineEnabled",
+      "builtin": "answer-outline",
+      "group": "stepwise",
+      "control": "bool",
+      "title": "回答大纲",
+      "description": "整理当前回答的结构。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Answer outline",
+      "descriptionEn": "Organize the structure of the current answer.",
+      "descriptionTw": "整理當前回答的結構。"
+    },
+    {
+      "key": "codexAppStepwiseDirectSend",
+      "parent": "stepwise",
+      "group": "stepwise",
+      "control": "bool",
+      "title": "建议直接发送",
+      "description": "点击建议后直接发送到当前会话。",
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Send suggestions directly",
+      "descriptionEn": "Send a suggestion directly to the current conversation when clicked.",
+      "descriptionTw": "點選建議後直接傳送到當前會話。"
+    },
+    {
+      "key": "codexAppStandaloneQuotaUnlock",
+      "builtin": "standalone-quota-unlock",
+      "replaceable": false,
+      "group": "standalone",
+      "control": "bool",
+      "title": "官方额度解锁",
+      "description": "官方订阅额度耗尽后仍可发送，不区分供应商模式；纯官方登录发出的请求仍可能被官方拒绝。只改客户端发送状态，不改变真实用量与计费。重启 Codex 后生效。",
+      "descriptionWhenEnhancementsOn": "增强开启时此能力已自动生效；此开关只在关闭增强后生效。",
+      "masterGated": false,
+      "surfaces": [
+        "manager",
+        "codex"
+      ],
+      "restart": true,
+      "titleEn": "Official quota unlock",
+      "descriptionEn": "Keeps sending after the official subscription quota runs out, regardless of provider mode; requests from plain official login may still be rejected by OpenAI. Only changes the client send state, not real usage or billing. Takes effect after restarting Codex.",
+      "descriptionTw": "官方訂閱額度耗盡後仍可傳送，不區分供應商模式；純官方登入發出的請求仍可能被官方拒絕。只改客戶端傳送狀態，不改變真實用量與計費。重啟 Codex 後生效。",
+      "descriptionWhenEnhancementsOnEn": "This capability is already active while enhancements are on; the switch only applies after enhancements are turned off.",
+      "descriptionWhenEnhancementsOnTw": "增強開啟時此能力已自動生效；此開關只在關閉增強後生效。"
+    },
+    {
+      "key": "usageHistoryEnabled",
+      "group": "ext-permissions",
+      "control": "bool",
+      "title": "本机用量历史",
+      "description": "允许拓展读取本机用量与工具记录，并按需预览最近 24 小时的工具输入、输出和图片。原文不脱敏，可能含敏感信息；请仅启用信任的拓展。关闭后停止索引更新，不删除原会话或已保存的索引、归档。",
+      "codexInputs": [
+        {
+          "id": "usageHistoryStorageMiB",
+          "label": "用量库容量",
+          "labelEn": "Usage DB capacity",
+          "hint": "64 MiB 至 64 GiB，默认 4 GiB。空间不足时优先淘汰可重建的归档回放缓存，再回收最早日期的明细。保留 Token 日汇总、供应商证明及当天记录，必要时可超出容量；不删除原会话。",
+          "hintEn": "64 MiB to 64 GiB, default 4 GiB. Evicts rebuildable archive caches first, then the oldest daily details. Preserves daily Token totals, supplier evidence and today's records, even if they require exceeding the target. Original sessions are not deleted."
+        },
+        {
+          "id": "usageHistoryPreciseDays",
+          "label": "用量明细保留天数",
+          "labelEn": "Days to keep usage details",
+          "hint": "默认保留最近 60 天（含今天），可设为 1–365 天。超期或空间不足时，会清理较早的明细，但仍可查看每日 Token 汇总。延长天数不会自动恢复已清理的明细。普通工具列表和搜索最多覆盖最近 7 天；Skill 和 MCP 的时间轴与用量明细一起保留。",
+          "hintEn": "Default: 60 days including today (1–365 days). When details expire or space runs low, older details are removed but daily Token totals remain. Increasing this setting does not automatically restore removed details. The ordinary tool list and search cover up to 7 days. Skill and MCP timelines are kept alongside usage details."
+        }
+      ],
+      "masterGated": false,
+      "surfaces": [
+        "codex"
+      ],
+      "titleEn": "Local usage history",
+      "descriptionEn": "Allow extensions to read local usage and tool records, including on-demand previews of tool inputs, outputs, and images from the last 24 hours. Content is not redacted and may be sensitive. Enable only trusted extensions. Turning this off stops indexing without deleting original sessions, saved indexes, or archives.",
+      "descriptionTw": "允許擴充套件讀取本機用量與工具記錄，並按需預覽最近 24 小時的工具輸入、輸出和圖片。原文不脫敏，可能含敏感資訊；請僅啟用信任的擴充套件。關閉後停止索引更新，不刪除原會話或已儲存的索引、歸檔。"
+    }
+  ],
+  "builtins": [
+    {
+      "id": "feature-lab",
+      "title": "Feature Lab",
+      "description": "在 Codex 设置页列出原生实验开关（阶段 / 默认值 / 说明），可直接启停",
+      "group": "plugins",
+      "titleEn": "Feature Lab",
+      "descriptionEn": "Lists native experimental features in Codex settings, with stage, default value and description, and lets you toggle them",
+      "descriptionTw": "在 Codex 設定頁列出原生實驗開關（階段 / 預設值 / 說明），可直接啟停"
+    },
+    {
+      "id": "hooks-editor",
+      "title": "Hooks 编辑器",
+      "description": "在 Codex 设置页按模板新建、编辑、启停 hooks.json 里的 hook，并能喂示例事件试运行",
+      "group": "plugins",
+      "titleEn": "Hooks editor",
+      "descriptionEn": "Create hooks from templates, edit and toggle the hooks in hooks.json from Codex settings, and test-run them with a sample event",
+      "descriptionTw": "在 Codex 設定頁按模板新建、編輯、啟停 hooks.json 裡的 hook，並能喂示例事件試執行"
+    },
+    {
+      "id": "dictation",
+      "title": "语音听写",
+      "description": "输入框旁的麦克风按钮，录音转写成文字",
+      "group": "input",
+      "setting": "dictation.enabled",
+      "titleEn": "Dictation",
+      "descriptionEn": "A microphone button next to the composer that transcribes speech",
+      "descriptionTw": "輸入框旁的麥克風按鈕，錄音轉寫成文字"
+    },
+    {
+      "id": "shell-command",
+      "title": "! 命令",
+      "description": "输入框里输入 !命令 回车，在当前会话目录直接运行（不经沙箱），输出显示在输入框上方并加入会话上下文",
+      "group": "chat",
+      "titleEn": "! commands",
+      "descriptionEn": "Type !command in the composer and press Enter to run it in the current chat folder (outside the sandbox); the output shows above the composer and is added to the chat context",
+      "descriptionTw": "輸入框裡輸入 !命令 回車，在當前會話目錄直接執行（不經沙箱），輸出顯示在輸入框上方並加入會話上下文"
+    },
+    {
+      "id": "context-tuning",
+      "title": "上下文与子代理",
+      "description": "在 Codex 设置页改压缩提示词、回合结束后压缩、工具输出上限、子代理并发数，并能给第三方模型精简系统提示",
+      "group": "chat",
+      "titleEn": "Context & subagents",
+      "descriptionEn": "Edit the compaction prompt, post-turn compaction, tool output limit and subagent concurrency, and trim the system prompt for third-party models from Codex settings",
+      "descriptionTw": "在 Codex 設定頁改壓縮提示詞、回合結束後壓縮、工具輸出上限、子代理並行數，並能給第三方模型精簡系統提示"
+    },
+    {
+      "id": "daily-ui",
+      "title": "界面与日常操作",
+      "description": "在 Codex++ 设置页选择新任务模式、新项目目录和可见侧栏项目，收藏消息以便回看",
+      "group": "chat",
+      "titleEn": "Interface and everyday actions",
+      "descriptionEn": "Choose the mode for new tasks, the folder for new projects and visible sidebar entries in Codex++ settings, and bookmark messages to revisit them.",
+      "descriptionTw": "在 Codex++ 設定頁選擇新任務模式、新專案目錄和可見側欄專案，收藏訊息以便回看"
+    },
+    {
+      "id": "session-title-hook",
+      "title": "会话标题中间件",
+      "description": "首轮结束后按拓展的 session/title 中间件改会话标题",
+      "group": "chat",
+      "titleEn": "Session title middleware",
+      "descriptionEn": "Renames a session after its first turn using extensions' session/title middleware",
+      "descriptionTw": "首輪結束後按擴充套件的 session/title 中介軟體改會話標題"
+    },
+    {
+      "id": "model-picker-groups",
+      "title": "模型分组",
+      "description": "模型选择器里按供应商分组折叠",
+      "group": "plugins",
+      "titleEn": "Model grouping",
+      "descriptionEn": "Groups models by provider in the model picker, with collapsible groups",
+      "descriptionTw": "模型選擇器裡按供應商分組摺疊"
+    },
+    {
+      "id": "dream-skin",
+      "title": "皮肤主题",
+      "description": "Codex 窗口的皮肤与壁纸",
+      "group": "appearance",
+      "setting": "codexAppDreamSkinEnabled",
+      "titleEn": "Skin theme",
+      "descriptionEn": "Skins and wallpapers for the Codex window",
+      "descriptionTw": "Codex 視窗的主題與桌布"
+    },
+    {
+      "id": "instance-identity",
+      "title": "多开身份提示",
+      "description": "多开实例顶部显示实例名（用公开拓展接口写成）",
+      "group": "appearance",
+      "titleEn": "Instance identity badge",
+      "descriptionEn": "Shows the instance name at the top of extra Codex instances (written with the public extension API)",
+      "descriptionTw": "多重啟動例項頂部顯示例項名（用公開擴充套件介面寫成）"
+    },
+    {
+      "id": "weixin-desktop-sync",
+      "title": "微信会话同步",
+      "description": "微信里发起的会话及时出现在 Codex 桌面会话列表，并归到对应项目",
+      "group": "chat",
+      "titleEn": "WeChat session sync",
+      "descriptionEn": "Makes sessions started from WeChat show up in the Codex desktop session list under the right project",
+      "descriptionTw": "微信裡發起的會話及時出現在 Codex 桌面會話列表，並歸到對應專案"
+    }
+  ],
+  "dataSettings": [
+    {
+      "key": "sessionSourceRules",
+      "group": "chat",
+      "title": "会话来源分组规则",
+      "description": "按 Codex 原生 Source 或 Originator 精确匹配并命名会话分组；仅保存在 Codex++ 设置中，不修改原始会话元数据。",
+      "titleEn": "Session source grouping rules",
+      "descriptionEn": "Match and name session groups by exact native Codex Source or Originator values; stored only in Codex++ settings without modifying original session metadata.",
+      "surface": "manager",
+      "editor": "sessionSourceRules"
+    },
+    {
+      "key": "sessionRetentionPolicies",
+      "group": "chat",
+      "title": "会话自动清理",
+      "description": "按来源组分别设置本地 Codex 会话的保留条件，默认关闭。清理前创建可撤销备份。",
+      "titleEn": "Automatic session cleanup",
+      "descriptionEn": "Set retention conditions for each local Codex session source group. Disabled by default. A backup is created before cleanup.",
+      "surface": "manager",
+      "editor": "sessionRetentionPolicies"
+    }
+  ]
+}

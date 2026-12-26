@@ -4,12 +4,15 @@ import test from "node:test";
 
 import {
   findRelayModelRouteIssue,
+  imageCompressEnabled,
+  zstdRequestCompressionEnabled,
   modelRouteSaveRequiresRestart,
   PROTOCOL_PROXY_BASE_URL,
   settingsRequireLocalHelper,
   type RelayModelRouteProfile,
   type RelayModelRouteSettings,
 } from "./model-routes.ts";
+import { readAppSource } from "./app-source.test-helper.ts";
 
 function profile(id: string, patch: Partial<RelayModelRouteProfile> = {}): RelayModelRouteProfile {
   return {
@@ -39,7 +42,7 @@ function settings(
 }
 
 test("model route inputs keep focus while editing and label the example placeholder", async () => {
-  const source = await readFile(new URL("./App.tsx", import.meta.url), "utf8");
+  const source = readAppSource();
 
   assert.match(source, /key=\{`model-route-\$\{index\}`\}/);
   assert.doesNotMatch(source, /key=\{`\$\{route\.model\}-\$\{index\}`\}/);
@@ -47,7 +50,7 @@ test("model route inputs keep focus while editing and label the example placehol
   assert.match(source, /relayModelRoutesSettingsValidation\(validationSettings\)/);
   assert.match(
     source,
-    /if \(requiresRestart\) \{[\s\S]*?actions\.restart\(true\)[\s\S]*?return;[\s\S]*?actions\.saveRelayFile/,
+    /if \(requiresRestart\) \{[\s\S]*?actions\.restart\(true\)[\s\S]*?return;[\s\S]*?actions\.switchRelayProfile\(savedSettings, savedSettings\.activeRelayId\)/,
   );
 });
 
@@ -79,6 +82,18 @@ test("saving a route target validates every reverse reference against the propos
     "targetCredentials",
   );
   assert.equal(
+    findRelayModelRouteIssue([
+      source,
+    ], [source, profile("target", { apiKey: "", noAuth: true })]),
+    null,
+  );
+  assert.equal(
+    findRelayModelRouteIssue([
+      source,
+    ], [source, profile("target", { relayMode: "mixedApi", apiKey: "", noAuth: true })])?.kind,
+    "targetCredentials",
+  );
+  assert.equal(
     findRelayModelRouteIssue([source], [source, profile("target", {
       relayMode: "official",
       officialMixApiKey: false,
@@ -100,6 +115,16 @@ test("the first active model route transitions from no helper to a required help
       target,
     ],
   };
+
+  assert.equal(settingsRequireLocalHelper(before), false);
+  assert.equal(settingsRequireLocalHelper(after), true);
+  assert.equal(modelRouteSaveRequiresRestart(before, after, source.baseUrl), true);
+});
+
+test("enabling no-auth upstream restarts into the local helper", () => {
+  const source = profile("source");
+  const before = settings([source]);
+  const after = settings([profile("source", { apiKey: "", noAuth: true })]);
 
   assert.equal(settingsRequireLocalHelper(before), false);
   assert.equal(settingsRequireLocalHelper(after), true);
@@ -133,6 +158,10 @@ test("the first active route restarts conservatively even when settings claim a 
     true,
   );
   assert.equal(settingsRequireLocalHelper(settings([profile("chat", { protocol: "chatCompletions" })])), true);
+  assert.equal(settingsRequireLocalHelper(settings([profile("no-auth", {
+    apiKey: "",
+    noAuth: true,
+  })])), true);
   assert.equal(settingsRequireLocalHelper(settings([profile("mixed", {
     relayMode: "official",
     officialMixApiKey: true,
@@ -153,4 +182,13 @@ test("disabled provider switching never rewrites live config for a first route",
   ], { relayProfilesEnabled: false });
 
   assert.equal(modelRouteSaveRequiresRestart(before, after, profile("source").baseUrl), false);
+});
+
+
+test("compression flags never enable a local proxy on native official direct mode", () => {
+  const direct = profile("native", { relayMode: "official", imageCompress: "history", zstdRequestCompression: true });
+  assert.equal(imageCompressEnabled(direct), false);
+  assert.equal(zstdRequestCompressionEnabled(direct), false);
+  assert.equal(imageCompressEnabled({ ...direct, officialMixApiKey: true }), true);
+  assert.equal(imageCompressEnabled({ ...direct, officialMixApiKey: true, protocol: "chatCompletions" }), false);
 });

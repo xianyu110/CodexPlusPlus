@@ -1,0 +1,255 @@
+/* 工具类页面（缓存清理、推荐内容……）共用的 Graphite 样式：类名统一 tp- 前缀，页面专属的用各自前缀。
+   页面标题在外壳顶栏，页面操作通过 TopbarActions 放进顶栏，这里只排内容。 */
+
+.tp-page {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.tp-card {
+  min-width: 0;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius-md);
+  background: hsl(var(--card));
+}
+
+.tp-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 6px 2px 0;
+}
+
+.tp-section-head h3 {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.tp-section-head span {
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+.tp-stats {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 0;
+  margin: 0;
+}
+
+.tp-stats > div {
+  min-width: 0;
+  padding: 0 16px;
+}
+
+.tp-stats > div + div {
+  border-left: 1px solid hsl(var(--border));
+}
+
+.tp-stats > div:first-child {
+  padding-left: 0;
+}
+
+.tp-stats dt {
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+}
+
+.tp-stats dd {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-page);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.tp-stats dd small {
+  color: hsl(var(--muted-foreground));
+  font-family: var(--font-sans);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.tp-stats dd[data-tone="accent"] {
+  color: hsl(var(--brand-accent));
+}
+
+.tp-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-small);
+  line-height: 1.55;
+}
+
+.tp-note svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: 2px;
+}
+
+.tp-foot {
+  margin: 4px 2px 0;
+  color: hsl(var(--muted-foreground) / 0.8);
+  font-size: var(--fs-small);
+}
+
+.tp-details {
+  font-size: var(--fs-small);
+}
+
+.tp-details summary {
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+}
+
+.tp-details ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.tp-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: hsl(var(--muted-foreground));
+  font: inherit;
+  font-size: var(--fs-small);
+  cursor: pointer;
+}
+
+.tp-link:hover:not(:disabled) {
+  color: hsl(var(--foreground));
+}
+
+.tp-link:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.tp-link svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* 统一外观的复选框 */
+.tp-check {
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  border: 1.5px solid hsl(var(--input));
+  border-radius: var(--radius-xs);
+  background: hsl(var(--surface-sunken));
+  cursor: pointer;
+  appearance: none;
+}
+
+.tp-check::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 22%, 86% 8%, 38% 72%);
+  background: hsl(var(--primary-foreground));
+  transform: scale(0);
+  transition: transform 120ms var(--motion-ease);
+}
+
+.tp-check:checked,
+.tp-check:indeterminate {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--primary));
+}
+
+.tp-check:checked::before {
+  transform: scale(1);
+}
+
+.tp-check:indeterminate::before {
+  height: 2px;
+  clip-path: none;
+  transform: scale(1);
+}
+
+.tp-check:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.tp-check:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+
+/* ── 缓存清理 ── */
+
+.cache-app-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: var(--radius-md);
+  background: hsl(var(--muted));
+}
+
+.cache-app-icon img {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+}
+
+/* 下划线页签（会话页的 Agent 页签等） */
+.tp-tabs {
+  display: flex;
+  flex: none;
+  gap: 18px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.tp-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -1px;
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: hsl(var(--muted-foreground));
+  font: inherit;
+  font-size: var(--fs-small);
+  cursor: pointer;
+}
+
+.tp-tabs button:hover {
+  color: hsl(var(--foreground));
+}
+
+.tp-tabs button[data-active="true"] {
+  border-bottom-color: hsl(var(--brand-accent));
+  color: hsl(var(--foreground));
+}
+
+.tp-tabs .hub-agent-glyph {
+  width: 13px;
+  height: 13px;
+}
