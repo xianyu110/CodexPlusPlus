@@ -256,7 +256,7 @@ test("wide chat history and rail use the same registry through late mount, rebui
   f.install();
   const first = page();
   assert.deepEqual(sidebar().children.map(n => (n.querySelector("button") || n).getAttribute("aria-label")),
-    ["Codex++", "任务面板", "拓展", "推荐内容", "<action>", "插件"]);
+    ["Codex++", "任务面板", "拓展", "<action>", "插件"]);
   assert.equal(first.parentElement, sidebar());
   for (const item of sidebar().children) {
     const button = item.querySelector("button") || item;
