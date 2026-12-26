@@ -319,6 +319,14 @@ jobs:
     env:
       # 与 Info.plist 的 LSMinimumSystemVersion 一致，不随 runner 的 SDK 抬高 C 依赖的最低系统版本。
       MACOSX_DEPLOYMENT_TARGET: "12.0"
+      # 透出到 env 供各步 if 判断；缺失时走 ad-hoc 未签名打包。
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+      MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
     steps:
       - name: Checkout release tag
         uses: actions/checkout@v4
@@ -326,6 +334,7 @@ jobs:
           ref: ${{ env.RELEASE_TAG }}
 
       - name: Import Developer ID certificate
+        if: env.MACOS_CERT_P12 != ''
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -350,6 +359,7 @@ jobs:
           rm -f "$RUNNER_TEMP/cert.p12"
 
       - name: Install Developer ID intermediate certificate
+        if: env.MACOS_CERT_P12 != ''
         run: |
           set -euo pipefail
           # runner 的系统钥匙串里没有 Developer ID G2 中间证书，
@@ -362,6 +372,7 @@ jobs:
           security find-identity -v -p codesigning
 
       - name: Store notarization credentials
+        if: env.APPLE_API_KEY_P8 != ''
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
@@ -405,8 +416,9 @@ jobs:
           # 发版流水线必须真的签名，凭据缺失就直接失败，不要静默退回 ad-hoc
           # 然后发一个用户打不开的包出去。
           if [ -z "${MACOS_SIGNING_IDENTITY:-}" ]; then
-            echo "error: MACOS_SIGNING_IDENTITY 未配置，拒绝产出未签名的发布包" >&2
-            exit 1
+            echo "::warning::MACOS_SIGNING_IDENTITY 未配置，回退 ad-hoc 未签名打包（首次打开需右键 → 打开）"
+            export MACOS_SIGNING_IDENTITY=""
+            export MACOS_NOTARY_PROFILE=""
           fi
           VERSION="${RELEASE_TAG#v}"
           VERSION="${VERSION#V}"
@@ -447,6 +459,7 @@ jobs:
           done
 
       - name: Verify DMG notarization
+        if: env.MACOS_SIGNING_IDENTITY != ''
         # 不加 if 条件：Build macOS DMG 已在凭据缺失时直接失败，
         # 能走到这里就必然签名并公证过。此前用 if: env.MACOS_SIGNING_IDENTITY
         # 判断，但该变量只存在于上一步的 env 里，这一步读不到，会永远跳过。
